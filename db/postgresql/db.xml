@@ -34,6 +34,19 @@
             <index name="idx_mon_server_samples_project_time" columns="project_id,sampled_at"/>
           </indexes>
         </table>
+        <table name="mon_endpoint_health" comment="代理端点后端健康最新快照">
+          <columns>
+            <column name="project_id" type="bigint" nullable="false" comment="Project ID"/>
+            <column name="agent_ip" type="varchar(64)" nullable="false" comment="代理节点 IP"/>
+            <column name="endpoint" type="varchar(255)" nullable="false" comment="endpoint 名"/>
+            <column name="sampled_at" type="timestamp with time zone" nullable="false" comment="采样时刻"/>
+            <column name="snapshot" type="jsonb" nullable="false" comment="report:health.proxy 快照"/>
+          </columns>
+          <constraints>
+            <primary-key name="pk_mon_endpoint_health" columns="project_id,agent_ip"/>
+            <foreign-key name="fk_mon_endpoint_health_project" column="project_id" referenced-table="bas.cfg_projects" referenced-column="id"/>
+          </constraints>
+        </table>
         <table name="mon_server_events" comment="手工启停实例事件">
           <columns>
             <column name="id" type="bigint" nullable="false" comment="非业务主键:auto_increment"/>
@@ -86,7 +99,6 @@
             <column name="id" type="integer" nullable="false" comment="非业务主键:auto_increment"/>
             <column name="jsp_support" type="boolean" nullable="false" defaultValue="false" comment="jspSupport?"/>
             <column name="name" type="varchar(255)" nullable="false" comment="名称"/>
-            <column name="project_id" type="bigint" comment="Project?ID"/>
             <column name="remark" type="varchar(255)" comment="备注"/>
             <column name="typ" type="varchar(255)" nullable="false" comment="typ?"/>
             <column name="version" type="varchar(255)" nullable="false" comment="version?"/>
@@ -96,7 +108,6 @@
           </columns>
           <constraints>
             <primary-key name="pk_acei4b9b5rgit3s9frejijynw" columns="id"/>
-            <foreign-key name="fk_pf2599235ft4eksuquro2vhfp" column="project_id" referenced-table="bas.cfg_projects" referenced-column="id"/>
           </constraints>
         </table>
         <table name="cfg_farms" comment="Farm?">
@@ -205,7 +216,7 @@
             <column name="ips" type="varchar(1024)" nullable="false" comment="代理机内网 IP，逗号分隔"/>
             <column name="domain" type="varchar(255)" comment="域名；可选且唯一"/>
             <column name="force_https" type="boolean" nullable="false" defaultValue="false" comment="是否强制 HTTPS"/>
-            <column name="engine" type="varchar(255)" nullable="false" defaultValue="haproxy" comment="代理引擎：haproxy / nginx"/>
+            <column name="engine" type="varchar(255)" nullable="false" defaultValue="haproxy" comment="代理引擎（仅 haproxy）"/>
             <column name="certificate" type="text" comment="PEM 证书"/>
             <column name="private_key" type="text" comment="PEM 私钥"/>
             <column name="certificate_not_after" type="varchar(64)" comment="证书过期时间；自动解析或人工填写"/>

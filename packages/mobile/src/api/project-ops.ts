@@ -57,7 +57,7 @@ export async function reloadMicdnProject(projectId: string): Promise<OperationRe
 
 export async function applyProjectProxy(
   projectId: string,
-  engine: 'haproxy' | 'nginx',
+  engine: string,
   endpoint: string,
 ): Promise<OperationResult[]> {
   const document = await apiClient.post<OperationResult[]>(

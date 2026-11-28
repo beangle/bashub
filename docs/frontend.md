@@ -166,7 +166,7 @@ pnpm add @beangle/bui-vue@^0.0.5                   # 正式版直接写区间
   `POST/PATCH/DELETE /api/bashub/config/platform-feature-scripts`。该资源因此**没有独立列表页**，
   SPA 里也不再有对应的 schema。
 - Project 详情页 `/config/projects/:id`（`ProjectDetailView.vue`）：从配置列表的名称链接进入，
-  左侧导航切换概览、Haproxy/Nginx、Setline、证书、BAS 服务与 Micdn，右侧以卡片展示配置和关联资源；
+  左侧导航切换概览、Haproxy、Setline、证书、BAS 服务与 Micdn，右侧以卡片展示配置和关联资源；
   `?section=setline` 等查询参数可直达对应分区。
 - 资源列表保持原有页签组织方式，页签组路由带能力域前缀：
   `/config/org-config`、`/config/platform-ops`、`/config/farm-hosts`、`/ems/app-config`、

@@ -34,7 +34,12 @@ const activeTab = ref(tabFromRoute() || defaultTab)
 
 watch(activeTab, (value) => {
   if (tabFromRoute() === value) return
-  router.replace({ path: group.path, query: { ...route.query, tab: value } })
+  // 页签是不同的资源，排序/分页/筛选不能跨资源沿用（否则会把上个表的 sort 发给下个表）。
+  const query: Record<string, string> = { tab: value }
+  const contextProjectId = route.query.contextProjectId
+  if (typeof contextProjectId === 'string' && contextProjectId.length > 0)
+    query.contextProjectId = contextProjectId
+  router.replace({ path: group.path, query })
 })
 
 watch(

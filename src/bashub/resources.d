@@ -89,7 +89,7 @@ Registry hubRegistry() {
         Column("listeners", "listeners", Kind.jsonDocument),
         Column("jars", "jars", Kind.jsonDocument),
       ],
-      [Relation("project", "project_id", "projects")],
+      [],
       [],
       "name"),
     Resource(

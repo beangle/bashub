@@ -90,7 +90,7 @@ SPA 页面路由使用与后端一致的能力域前缀：`/ems/*`、`/config/*`
 | 前端路由 | 页面 | 后端 API |
 |---|---|---|
 | `/config/projects/:id/external-routes` | 外部路由，`ExternalRoutesView` | 从代理详情进入；`GET/POST/PATCH/DELETE /api/bashub/config/external-routes` |
-| `/config/projects/:id` | 配置详情，`ProjectDetailView` | `GET /api/bashub/config/projects/{id}?include=org`<br>`GET /api/bashub/config/farms/search?filter[farm.project.id]={id}&include=engine`<br>`GET /api/bashub/config/hosts/search?filter[host.project.id]={id}`<br>`GET /api/bashub/config/webapps/search?filter[webapp.project.id]={id}&include=artifact`<br>`GET /api/bashub/config/servers/search?filter[server.farm.id]={farmIds}&include=farm,host`<br>`GET /api/bashub/monitor/agents/status`<br>`GET /api/bashub/config/projects/{id}/proxy`<br>`GET /api/bashub/config/projects/{id}/proxy-state`<br>`POST /api/bashub/config/projects/{id}/proxy/apply`<br>`POST /api/bashub/micdn/projects/{id}/reload`<br>`GET /api/bashub/config/projects/{id}/server`<br>`GET /api/bashub/config/projects/{id}/certificate`<br>`PATCH /api/bashub/config/projects/{id}/certificate`<br>`GET /api/bashub/micdn/projects/{id}` |
+| `/config/projects/:id` | 配置详情，`ProjectDetailView` | `GET /api/bashub/config/projects/{id}?include=org`<br>`GET /api/bashub/config/farms/search?filter[farm.project.id]={id}&include=engine`<br>`GET /api/bashub/config/hosts/search?filter[host.project.id]={id}`<br>`GET /api/bashub/config/webapps/search?filter[webapp.project.id]={id}&include=artifact`<br>`GET /api/bashub/config/servers/search?filter[server.farm.id]={farmIds}&include=farm,host`<br>`GET /api/bashub/monitor/agents/status`<br>`GET /api/bashub/monitor/agents/{project}/endpoints`<br>`GET /api/bashub/config/projects/{id}/proxy`<br>`GET /api/bashub/config/projects/{id}/proxy-state`<br>`POST /api/bashub/config/projects/{id}/proxy/apply`<br>`POST /api/bashub/micdn/projects/{id}/reload`<br>`GET /api/bashub/config/projects/{id}/server`<br>`GET /api/bashub/config/projects/{id}/certificate`<br>`PATCH /api/bashub/config/projects/{id}/certificate`<br>`GET /api/bashub/micdn/projects/{id}` |
 | `/micdn/projects/:id` | Micdn 配置，`MicdnProjectView` | `GET /api/bashub/micdn/projects/{id}`<br>`PATCH /api/bashub/micdn/projects/{id}`<br>`GET /api/bashub/micdn/projects/{id}/micdn.xml` |
 | `/micdn/components` | Micdn 组件目录，`CdnComponentsView` | `GET /api/bashub/micdn/components`<br>`POST /api/bashub/micdn/components`<br>`PATCH /api/bashub/micdn/components/{id}`<br>`DELETE /api/bashub/micdn/components/{id}` |
 | `/micdn/components/:id` | 组件详情，`CdnComponentDetailView` | `GET /api/bashub/micdn/components/{id}` |
@@ -115,7 +115,7 @@ PC 路由、PC 页面和 PC 的全局项目选择器保持不变。选定项目�
 | 前端路由（含基址） | 页面 | 后端 API |
 |---|---|---|
 | `/m/bashub/` | 项目列表（唯一项目切换入口），`MobileProjectsView` | `GET /api/bashub/config/projects/search?include=org`<br>`GET /api/bashub/monitor/agents/summary` |
-| `/m/bashub/projects/:project` | 项目概览，`MobileOverviewView` | `GET /api/bashub/monitor/agents/summary`<br>`GET /api/bashub/monitor/agents/status`<br>`GET /api/bashub/config/projects/{id}/proxy-state` |
+| `/m/bashub/projects/:project` | 项目概览，`MobileOverviewView` | `GET /api/bashub/monitor/agents/summary`<br>`GET /api/bashub/monitor/agents/status`<br>`GET /api/bashub/monitor/agents/{project}/endpoints`<br>`GET /api/bashub/config/projects/{id}/proxy-state` |
 | `/m/bashub/projects/:project/events` | 启停记录：按 Project 或实例列出手工启停事件（时间、操作人/IP、结果），`MobileServerEventsView` | `GET /api/bashub/monitor/agents/{project}/events?instance=&limit=` |
 | `/m/bashub/projects/:project/nodes` | 项目节点，`MobileNodesView` | `GET /api/bashub/monitor/agents/status`<br>`POST /api/bashub/monitor/agents/{project}/report[?agent=<ip>]`<br>`GET /api/bashub/monitor/agents/{project}/agent-log[?agent=<ip>]` |
 | `/m/bashub/projects/:project/instances/:instance` | 实例详情，`MobileInstanceView` | `GET /api/bashub/monitor/agents/{project}/history?days=30\|180`<br>`GET /api/bashub/monitor/agents/{project}/log?instance=...[&agent=<ip>]`<br>SSE：`GET /api/bashub/monitor/agents/{project}/log/follow?instance=...&tail=...[&agent=<ip>]`<br>`POST /api/bashub/monitor/agents/{project}/service/{action}[?agent=<ip>]`，`action` 为 `start` / `stop` / `restart`<br>`GET /api/bashub/monitor/agents/{project}/events?instance=&limit=` |
@@ -204,7 +204,7 @@ EMS 自身资源使用 `ems` 域：
 | API | 使用方/用途 |
 |---|---|
 | `GET /api/bashub/config/{project}/server` | basctl 拉取 `server.xml` |
-| `GET /api/bashub/config/{project}/proxy` | 下载 haproxy/nginx 代理配置 |
+| `GET /api/bashub/config/{project}/proxy` | 下载 haproxy 代理配置 |
 | `GET /api/bashub/config/{project}/certificate` | 下载 HTTPS 公钥证书 |
 | `GET /api/bashub/config/{project}/certificate-key` | 下载 HTTPS 私钥 |
 | `GET /api/bashub/config/{project}/proxy-bundle` | 下载完整代理配置与证书 bundle |

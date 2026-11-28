@@ -7,7 +7,7 @@
  */
 
 module bashub.project.proxy;
-/// `GET /api/bashub/config/{project}/proxy`：按 endpoint engine 输出 haproxy / nginx 配置。
+/// `GET /api/bashub/config/{project}/proxy`：按 endpoint 输出 haproxy 配置。
 /// 分组口径与 Scala `ConfigWS.prepareProxyData` 一致：只有带 targets 的 webapp 参与，
 /// 同一个 farm 内按 server 集合拆后端；多个 server 的集合命名为 `farm2`、`farm3`…。
 
@@ -101,9 +101,9 @@ private struct FarmGroup {
   ServerGroup[] groups;
 }
 
-/// 未指定时的证书落点：放在各自代理配置目录下。
-private string defaultCertificateDir(string engine) {
-  return engine == "haproxy" ? "/etc/haproxy/certs" : "/etc/nginx/certs";
+/// 未指定时的证书落点：放在 haproxy 配置目录下。
+private string defaultCertificateDir() {
+  return "/etc/haproxy/certs";
 }
 
 private Json objGet(Json obj, string key) {
@@ -207,9 +207,8 @@ private ProxyModel proxyModelForEndpoint(Store store, Registry reg, const Projec
   if (wanted.length == 0)
     return ProxyModel.init;
   auto model = buildProxyModel(data, wanted);
-  model.certificateDir = certificateDir.length ? certificateDir : defaultCertificateDir(model.engine);
-  model.routeMap = routeMap.length ? routeMap
-      : (model.engine == "haproxy" ? "/etc/haproxy/bas-routes.map" : "");
+  model.certificateDir = certificateDir.length ? certificateDir : defaultCertificateDir();
+  model.routeMap = routeMap.length ? routeMap : "/etc/haproxy/bas-routes.map";
   MicdnProjectView micdn;
   if (loadMicdnProject(store, reg, context.id, micdn))
     attachMicdn(model, micdn);
@@ -219,17 +218,13 @@ private ProxyModel proxyModelForEndpoint(Store store, Registry reg, const Projec
 string renderProxyForEndpoint(Store store, Registry reg, const ProjectContext context,
     string endpointName, string certificateDir = "", string routeMap = "") {
   auto model = proxyModelForEndpoint(store, reg, context, endpointName, certificateDir, routeMap);
-  if (model.engine == "nginx")
-    return renderNginx(model);
-  if (model.engine == "haproxy")
-    return renderHaproxy(model);
-  return "";
+  return renderHaproxy(model);
 }
 
 string renderHaproxyMapForEndpoint(Store store, Registry reg, const ProjectContext context,
     string endpointName, string routeMap = "") {
   auto model = proxyModelForEndpoint(store, reg, context, endpointName, "", routeMap);
-  return model.engine == "haproxy" ? renderHaproxyMap(model) : "";
+  return renderHaproxyMap(model);
 }
 
 /// 从共享 Project 快照建立反代模型；指定 endpoint 时只保留引用它的 webapp。
@@ -247,7 +242,13 @@ ProxyModel buildProxyModel(ProjectData data, string endpointName = "") {
       endpointId = jsonText(endpoint["id"]);
       model.endpointName = wanted;
       model.hostname = attributeText(endpoint, "domain").strip;
-      model.engine = attributeText(endpoint, "engine").strip;
+      auto engine = attributeText(endpoint, "engine").strip;
+      if (engine.length == 0)
+        engine = "haproxy";
+      if (engine != "haproxy")
+        throw new Exception("endpoint " ~ wanted ~ " uses unsupported engine: " ~ engine
+            ~ "; change it to haproxy");
+      model.engine = engine;
       // 没有证书时不能生成引用证书文件的 TLS 配置；即使 enableHttps 打开也退回 HTTP。
       auto hasCertificate = attributeText(endpoint, "certificate").strip.length > 0;
       auto enableHttps = hasCertificate && attributeBool(endpoint, "enableHttps");
@@ -512,129 +513,6 @@ private ProxyRoute[] proxyRoutes(ProxyModel model) {
   return routes;
 }
 
-/// nginx：每个 webapp 的每个 urlPath 一个 location，后端来自 server 集合。
-string renderNginx(ProxyModel model) {
-  auto project = model.project;
-  auto proxy = model.proxy;
-  auto maxconn = attributeLong(proxy, "maxconn", 30000);
-  auto httpPort = attributeLong(proxy, "httpPort", 80);
-  auto httpsPort = attributeLong(proxy, "httpsPort", 443);
-  auto hostname = model.hostname;
-  auto sslProtocols = attributeText(proxy, "sslProtocols").strip;
-  auto sslCiphers = attributeText(proxy, "sslCiphers").strip;
-  if (sslProtocols.length == 0)
-    sslProtocols = "TLSv1 TLSv1.1 TLSv1.2";
-  if (sslCiphers.length == 0)
-    sslCiphers = "HIGH:!aNULL:!MD5";
-  auto enableHttps = attributeBool(proxy, "enableHttps");
-  auto forceHttps = attributeBool(proxy, "forceHttps", true);
-
-  auto out_ = appender!string;
-  line(out_, "user nginx;");
-  line(out_, "worker_processes auto;");
-  line(out_, "worker_rlimit_nofile 65535;");
-  line(out_, "error_log /var/log/nginx/error.log;");
-  line(out_, "pid /run/nginx.pid;");
-  line(out_, "");
-  line(out_, "include /usr/share/nginx/modules/*.conf;");
-  line(out_, "");
-  line(out_, "events {");
-  line(out_, "    worker_connections " ~ maxconn.to!string ~ ";");
-  line(out_, "    multi_accept on;");
-  line(out_, "    use epoll;");
-  line(out_, "}");
-  line(out_, "");
-  line(out_, "http {");
-  line(out_, "    sendfile            on;");
-  line(out_, "    tcp_nopush          on;");
-  line(out_, "    tcp_nodelay         on;");
-  line(out_, "    keepalive_timeout   65;");
-  line(out_, "    types_hash_max_size 2048;");
-  line(out_, "    types_hash_bucket_size 1024;");
-  line(out_, "");
-  line(out_, "    include             /etc/nginx/mime.types;");
-  line(out_, "    default_type        application/octet-stream;");
-  line(out_, "");
-  if (enableHttps) {
-    line(out_, "    ssl_session_cache   shared:SSL:10m;");
-    line(out_, "    ssl_session_timeout 10m;");
-  }
-  line(out_, "    include /etc/nginx/conf.d/*.conf;");
-
-  auto backends = model.backends.dup;
-  sort!((a, b) => a.name < b.name)(backends);
-  foreach (backend; backends) {
-    line(out_, "");
-    line(out_, "    upstream " ~ backend.name ~ "{");
-    if (backend.options.length > 0)
-      putIndented(out_, backend.options, "        ");
-    foreach (server; backend.servers) {
-      auto text = "        server " ~ hostPort(server.ip, server.port);
-      if (server.options.length > 0)
-        text ~= " " ~ server.options;
-      line(out_, text ~ ";");
-    }
-    line(out_, "    }");
-  }
-
-  if (model.micdnBackend.servers.length) {
-    line(out_, "");
-    line(out_, "    upstream micdn{");
-    foreach (server; model.micdnBackend.servers)
-      line(out_, "        server " ~ hostPort(server.ip, server.port) ~ ";");
-    line(out_, "    }");
-  }
-
-  if (enableHttps && forceHttps) {
-    line(out_, "");
-    line(out_, "    server {");
-    line(out_, "        listen " ~ httpPort.to!string ~ " default_server;");
-    line(out_, "        listen [::]:" ~ httpPort.to!string ~ " default_server;");
-    if (hostname.length > 0)
-      line(out_, "        server_name  " ~ hostname ~ ";");
-    line(out_, "        return 301 https://$server_name$request_uri;");
-    line(out_, "    }");
-  }
-
-  line(out_, "");
-  line(out_, "    server {");
-  if (!(enableHttps && forceHttps))
-    line(out_, "        listen " ~ httpPort.to!string ~ ";");
-  if (enableHttps)
-    line(out_, "        listen " ~ httpsPort.to!string ~ " ssl;");
-  if (hostname.length > 0)
-    line(out_, "        server_name  " ~ hostname ~ ";");
-  if (enableHttps) {
-    auto legacy = model.endpointName.length == 0 || model.endpointName == "default";
-    auto cert = legacy ? model.certificateDir ~ "/cert.pem"
-        : model.certificateDir ~ "/" ~ model.endpointName ~ ".pem";
-    auto key = legacy ? model.certificateDir ~ "/key.pem"
-        : model.certificateDir ~ "/" ~ model.endpointName ~ ".key.pem";
-    line(out_, "        ssl_certificate " ~ cert ~ ";");
-    line(out_, "        ssl_certificate_key " ~ key ~ ";");
-    line(out_, "        ssl_protocols      " ~ sslProtocols ~ ";");
-    line(out_, "        ssl_ciphers       " ~ sslCiphers ~ ";");
-    line(out_, "        keepalive_timeout   70;");
-  }
-  line(out_, "        root         /usr/share/nginx/html;");
-  line(out_, "        access_log off;");
-  line(out_, "        proxy_set_header  X-Real-IP  $remote_addr;");
-  line(out_, "        proxy_set_header  X-Forwarded-For $proxy_add_x_forwarded_for;");
-  line(out_, "        proxy_set_header  X-Forwarded-Proto  $scheme;");
-  line(out_, "        proxy_set_header  Host $host:$server_port;");
-  line(out_, "");
-  line(out_, "        include /etc/nginx/default.d/*.conf;");
-
-  foreach (route; proxyRoutes(model)) {
-    line(out_, "        location " ~ route.path ~ " {");
-    line(out_, "            proxy_pass http://" ~ route.backend ~ ";");
-    line(out_, "        }");
-  }
-  line(out_, "    }");
-  line(out_, "}");
-  return out_.data;
-}
-
 /// HAProxy map_beg 路由文件：最长前缀由 HAProxy 自己选择，文件顺序不影响匹配。
 string renderHaproxyMap(ProxyModel model) {
   auto routes = proxyRoutes(model);
@@ -648,7 +526,8 @@ string renderHaproxyMap(ProxyModel model) {
 }
 
 /// haproxy：完整主配置，直接包含 backend 与 use_backend 路由。
-string renderHaproxy(ProxyModel model) {
+string renderHaproxy(ProxyModel model, string statsSocket = "/run/haproxy-bas.sock",
+    string statsUser = "bas", string statsGroup = "beangle") {
   auto project = model.project;
   auto proxy = model.proxy;
   auto maxconn = attributeLong(proxy, "maxconn", 30000);
@@ -669,6 +548,12 @@ string renderHaproxy(ProxyModel model) {
   line(out_, "    log         127.0.0.1 local2");
   line(out_, "    chroot      /var/lib/haproxy");
   line(out_, "    pidfile     /var/run/haproxy.pid");
+  auto stats = "    stats socket " ~ statsSocket ~ " mode 660 level user";
+  if (statsUser.length > 0)
+    stats ~= " user " ~ statsUser;
+  if (statsGroup.length > 0)
+    stats ~= " group " ~ statsGroup;
+  line(out_, stats);
   line(out_, "    maxconn     " ~ maxconn.to!string);
   line(out_, "    user        haproxy");
   line(out_, "    group       haproxy");
@@ -755,7 +640,7 @@ string renderHaproxy(ProxyModel model) {
   return out_.data;
 }
 
-/// HAProxy/Nginx 的 IPv6 地址必须带方括号。
+/// HAProxy 的 IPv6 地址必须带方括号。
 private string hostPort(string host, long port) {
   auto formatted = host.canFind(":") && !host.startsWith("[") ? "[" ~ host ~ "]" : host;
   return formatted ~ ":" ~ port.to!string;

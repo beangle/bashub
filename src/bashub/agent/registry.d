@@ -14,6 +14,7 @@ module bashub.agent.registry;
 /// 文本去发。`AgentSession` 因此可以脱离 WebSocket 单测。
 
 import channel = bashub.agent.channel;
+import bashub.agent.endpointhealth : EndpointHealthStore;
 import bashub.agent.history : AgentHistoryStore, AgentSample;
 import beangle.data.value : jsonGet;
 
@@ -112,6 +113,12 @@ final class AgentSession {
   bool healthKnown;
   string healthAt;
 
+  /// 最近一份 `report:health.proxy`；没有应用代理时不出现。
+  Json proxyHealth = Json(null);
+  bool proxyKnown;
+  string proxyAt;
+  MonoTime proxyReceivedAt;
+
   /// 物理连接队列；relay 子会话与 master 共享。
   AgentQueue queue;
   /// 子会话的 master；master/直连为 null。
@@ -182,6 +189,18 @@ final class AgentSession {
         auto proxyState = jsonGet(message.body, "proxyState");
         if (proxyState.type != Json.Type.undefined)
           osReport["proxyState"] = proxyState;
+        auto proxy = jsonGet(message.body, "proxy");
+        if (proxy.type == Json.Type.object) {
+          proxyHealth = proxy;
+          proxyKnown = true;
+          proxyAt = message.at.length > 0 ? message.at : channel.now();
+          proxyReceivedAt = MonoTime.currTime;
+        } else if (proxyKnown) {
+          // 本机不再应用代理：整份替换，不能留上一份的后端状态。
+          proxyHealth = Json(null);
+          proxyKnown = false;
+          proxyAt = "";
+        }
         osAt = message.at;
       }
       break;
@@ -326,7 +345,27 @@ final class AgentSession {
     item["basReport"] = basReport;
     item["healthAt"] = Json(healthAt);
     item["health"] = healthJson(effectiveHealth);
+    if (proxyKnown) {
+      item["proxyAt"] = Json(proxyAt);
+      item["proxyAgeSeconds"] = Json(proxyAgeSeconds());
+      item["proxy"] = proxyHealth;
+    }
     return item;
+  }
+
+  /// 端点健康接口用的节点片段；没有代理快照时返回空对象。
+  Json proxyNode() {
+    auto item = Json.emptyObject;
+    if (!proxyKnown)
+      return item;
+    item["sampledAt"] = Json(proxyAt);
+    item["ageSeconds"] = Json(proxyAgeSeconds());
+    item["snapshot"] = proxyHealth;
+    return item;
+  }
+
+  private long proxyAgeSeconds() const {
+    return cast(long) (MonoTime.currTime - proxyReceivedAt).total!"seconds";
   }
 
   /// 轻量在线列表用的摘要：不携带 OS 与 webapps，避免每 30 秒重复搬运大对象。
@@ -541,6 +580,7 @@ final class AgentRegistry {
   /// project → (server ip → session)。
   private AgentSession[string][string] sessions;
   private AgentHistoryStore historyStore;
+  private EndpointHealthStore endpointStore;
   /// `project@ip` → 上次被新连接顶掉的时刻，用于识别同一台机器反复重连。
   private MonoTime[string] lastSupersedeAt;
   /// `project@ip` → 上次重连告警的时刻，用于限流。
@@ -550,8 +590,9 @@ final class AgentRegistry {
   /// `project\0group` → 当前连接尝试的互斥量。
   private LinkMutex[string] linkMutexes;
 
-  this(AgentHistoryStore historyStore = null) {
+  this(AgentHistoryStore historyStore = null, EndpointHealthStore endpointStore = null) {
     this.historyStore = historyStore;
+    this.endpointStore = endpointStore;
   }
 
   /// 登记新连接；同一 `project@ip` 的旧连接被标记为 `superseded`，其它 IP 的连接不受影响。
@@ -802,6 +843,28 @@ final class AgentRegistry {
       historyStore.record(projectId, samples);
     catch (Exception e)
       logWarn("%s: record health history failed: %s", projectId, e.msg);
+  }
+
+  /// 持久化一个代理节点的最新 `report:health.proxy`；数据库故障不能影响 agent 通道本身。
+  void recordEndpointHealth(AgentSession session) nothrow {
+    if (endpointStore is null || session is null || !session.proxyKnown || session.projectId.length == 0)
+      return;
+    try
+      endpointStore.record(session.projectId, session.ip, session.proxyHealth);
+    catch (Exception e)
+      logWarn("%s: record endpoint health failed: %s", session.project, e.msg);
+  }
+
+  /// 读取该 project 持久化的端点健康最新快照；没有数据库或查询失败时返回空数组。
+  Json endpointLatest(string projectId) {
+    if (endpointStore is null || projectId.length == 0)
+      return Json(Json[].init);
+    try
+      return endpointStore.latest(projectId);
+    catch (Exception e) {
+      logWarn("%s: read endpoint health failed: %s", projectId, e.msg);
+      return Json(Json[].init);
+    }
   }
 
   /**

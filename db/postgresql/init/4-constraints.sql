@@ -1,5 +1,4 @@
 alter table bas.cfg_artifacts add constraint fk_a7f49ddsu3kc6uk8vkw4xo77c foreign key (project_id) references bas.cfg_projects (id);
-alter table bas.cfg_engines add constraint fk_pf2599235ft4eksuquro2vhfp foreign key (project_id) references bas.cfg_projects (id);
 alter table bas.cfg_farms add constraint fk_emp368rqvkf0kwugk8calggkq foreign key (project_id) references bas.cfg_projects (id);
 alter table bas.cfg_farms add constraint fk_o5hjxilgy98qkpctvs832b9ua foreign key (engine_id) references bas.cfg_engines (id);
 alter table bas.cfg_hosts add constraint fk_ink15ixrk8phkxswi12nq21am foreign key (platform_id) references bas.cfg_platforms (id);

@@ -46,7 +46,7 @@
             </tr>
           </tbody>
         </table>
-        <p v-else class="empty-text">还没有外部路由。添加后，代理配置会把它写入 HAProxy map / Nginx location。</p>
+        <p v-else class="empty-text">还没有外部路由。添加后，代理配置会把它写入 HAProxy map。</p>
       </div>
     </t-loading>
 

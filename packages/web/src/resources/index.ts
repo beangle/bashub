@@ -98,7 +98,7 @@ export const resourceSchemas: ResourceSchema[] = [
       { key: 'name', label: '名称', required: true, width: '16%', cell: { type: 'link', href: resourceApiPath('/projects/{id}'), text: '{qualifiedName}', target: '_self' } },
       { key: 'title', label: '说明', required: true, cell: { type: 'join', fields: ['org.shortTitle', 'title'], separator: '' } },
       { key: 'org', label: '机构', type: 'ref', ref: organizationRef, column: false },
-      { key: 'orgInfo', label: '机构', form: false, sortable: false, width: 180, cell: { type: 'iconText', iconField: 'org.logoUrl', iconKind: 'image', iconWidth: 28, iconHeight: 28, template: '{org.shortTitle}', include: ['org'] } },
+      { key: 'orgInfo', label: '机构', form: false, sortKey: 'org.shortTitle', width: 180, cell: { type: 'iconText', iconField: 'org.logoUrl', iconKind: 'image', iconWidth: 28, iconHeight: 28, template: '{org.shortTitle}', include: ['org'] } },
       { key: 'basVersion', label: '版本', required: true, width: '8%' },
       { key: 'key', label: 'Key', column: false, wide: true },
       { key: 'localRepo', label: '本地仓库', column: false, help: '默认 ~/.m2/repository' },
@@ -122,11 +122,10 @@ export const resourceSchemas: ResourceSchema[] = [
     filters: [{ key: 'project', label: '项目', type: 'ref', ref: projectRef }],
     fields: [
       { key: 'project', label: '项目', type: 'ref', ref: projectRef, required: true, column: false, section: '基本信息' },
-      { key: 'projectInfo', label: '项目', form: false, sortable: false, width: 150, cell: { type: 'iconText', iconField: 'project.org.logoUrl', iconKind: 'image', iconWidth: 24, iconHeight: 24, template: '{project.qualifiedName}', include: ['project', 'project.org'] } },
+      { key: 'projectInfo', label: '项目', form: false, sortKey: 'project.qualifiedName', width: 150, cell: { type: 'iconText', iconField: 'project.org.logoUrl', iconKind: 'image', iconWidth: 24, iconHeight: 24, template: '{project.qualifiedName}', include: ['project', 'project.org'] } },
       { key: 'name', label: '名称', required: true, width: 160, cell: { type: 'detail' }, help: 'webapp endpoints 引用它；项目内唯一' },
       { key: 'ips', label: '内网 IP', required: true, width: 170, help: '逗号分隔；代理机内网地址，不是域名公网地址' },
       { key: 'domain', label: '域名', width: 220, help: '可选且项目内唯一；空表示无域名代理' },
-      { key: 'engine', label: '代理类型', type: 'select', required: true, width: 100, section: '代理与 TLS', options: [{ label: 'Haproxy', value: 'haproxy' }, { label: 'Nginx', value: 'nginx' }] },
       { key: 'entry', label: '入口', form: false },
       { key: 'enableHttps', label: '使用 HTTPS', type: 'boolean', column: false },
       { key: 'forceHttps', label: '强制 HTTPS', type: 'boolean', column: false },
@@ -160,7 +159,6 @@ export const resourceSchemas: ResourceSchema[] = [
       { key: 'version', label: '版本', required: true },
       { key: 'jspSupport', label: 'JSP', type: 'boolean', section: '运行能力', help: '仅 tomcat-server（发行包）带 Jasper；嵌入式引擎不支持 JSP' },
       { key: 'websocketSupport', label: 'WebSocket', type: 'boolean', help: '关闭后 basctl 不再引入 websocket 依赖；tomcat-server 随发行包，不受影响' },
-      { key: 'project', label: '配置', type: 'ref', ref: projectRef },
       { key: 'listeners', label: '监听器', type: 'lines', json: true, column: false, section: '监听器与依赖', help: '一行一个监听器类名' },
       { key: 'jars', label: '依赖 Jar', type: 'lines', json: true, column: false, help: '一行一个 jar 坐标' },
     ],
@@ -176,7 +174,7 @@ export const resourceSchemas: ResourceSchema[] = [
     description: '同一配置下的引擎与进程参数',
     sort: 'name',
     contextField: 'project',
-    filters: [{ key: 'name', label: '名称' }, { key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true }],
+    filters: [{ key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true }, { key: 'name', label: '名称' }],
     fields: [
       { key: 'name', label: '名称', required: true, width: '10%', section: '基本信息', cell: { type: 'detail' } },
       // 配置是查询条件里的必填项，列表列不再重复展示。
@@ -221,7 +219,7 @@ export const resourceSchemas: ResourceSchema[] = [
       { key: 'autoStart', label: '开机自启', type: 'boolean', column: false, help: '存在 auto-start 才由 basagent 自动启动' },
       {
         key: 'proxyOptions', label: '代理', type: 'textarea', column: true,
-        help: '追加到 HAProxy server 行的参数，例如 check inter 5s、weight 10；留空使用默认，Nginx 渲染忽略。',
+        help: '追加到 HAProxy server 行的参数，例如 check inter 5s、weight 10；留空使用默认。',
       },
       {
         key: 'waitFor', label: '启动等待', type: 'textarea', column: false,
@@ -240,7 +238,7 @@ export const resourceSchemas: ResourceSchema[] = [
     sort: 'name',
     formColumns: 3,
     contextField: 'project',
-    filters: [{ key: 'name', label: '名称' }, { key: 'ip', label: 'IP' }, { key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true }],
+    filters: [{ key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true }, { key: 'name', label: '名称' }, { key: 'ip', label: 'IP' }],
     fields: [
       // 列标题与宽度对齐原 host/list.ftl：名称10% IP地址13% 操作系统12% 系统特性(auto) 内存8% 平台10% CPU核心8% CPU规格20%。
       { key: 'name', label: '名称', required: true, width: '10%', section: '基本信息', cell: { type: 'link', href: resourceApiPath('/hosts/{id}'), text: '{name}', target: '_self' } },
@@ -318,18 +316,19 @@ export const resourceSchemas: ResourceSchema[] = [
       },
     ],
     filters: [
+      { key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true },
+      { key: 'enabled', label: '是否启用', type: 'boolean' },
       { key: 'artifact.artifactId', label: '组件', filterKey: 'artifact.artifactId' },
       { key: 'version', label: '版本' },
-      { key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true },
     ],
     fields: [
       { key: 'artifact', label: '标题', type: 'ref', ref: artifactRef, required: true, form: true, cell: { type: 'detail', text: '{artifact.title}' },
         refDefaults: { version: 'latestVersion', contextPath: 'contextPath' } },
-      { key: 'artifactName', label: '名称', form: false, sortable: false, width: '21%', cell: { type: 'join', fields: ['artifact.artifactId'] } },
+      { key: 'artifactName', label: '名称', form: false, sortKey: 'artifact.artifactId', width: '21%', cell: { type: 'join', fields: ['artifact.artifactId'] } },
       // 配置是查询条件里的必填项，列表列不再重复展示。
       { key: 'project', label: '配置', type: 'ref', ref: projectRef, required: true, column: false, locked: true },
       { key: 'version', label: '版本', required: true, width: '12%', cell: { type: 'updatable' } },
-      { key: 'enabled', label: '启用', type: 'boolean', defaultValue: true, width: 70, help: '关闭后保留配置和端口，但不再运行，也不参与告警和统计' },
+      { key: 'enabled', label: '启用', type: 'boolean', defaultValue: true, column: false, help: '关闭后保留配置和端口，但不再运行，也不参与告警和统计' },
       { key: 'targets', label: '运行在', type: 'refs', ref: serverRef, required: true, width: '26%', section: '部署目标', optionsFilter: 'farm.project.id', refreshOptions: true, help: '至少选择一个当前配置下的服务' },
       { key: 'unpack', label: '解压执行', type: 'boolean', column: false, width: 70 },
       { key: 'contextPath', label: '上下文', section: '访问与代理', allowEmpty: true, requiredWhenFilled: 'endpoints', help: '后台任务可留空；选择了代理点时必填' },
@@ -451,7 +450,7 @@ export const resourceSchemas: ResourceSchema[] = [
       { key: 'params', label: '参数', column: false, help: '不要以 ? 或 & 开头' },
       { key: 'enabled', label: '启用', type: 'boolean', width: 80 },
       // 入口地址 = 入口资源的权限名 + 参数（原 menu/list.ftl 的「入口及备注」提示里的入口部分）。
-      { key: 'entryUrl', label: '入口地址', form: false, sortable: false, width: '26%', cell: { type: 'join', fields: ['entry.name', 'params'], separator: '?' } },
+      { key: 'entryUrl', label: '入口地址', form: false, sortKey: 'entry.name', width: '26%', cell: { type: 'join', fields: ['entry.name', 'params'], separator: '?' } },
       { key: 'remark', label: '备注', type: 'textarea', column: false },
     ],
   },

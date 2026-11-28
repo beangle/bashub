@@ -112,7 +112,7 @@
             <span class="summary-label">Proxy</span>
             <strong class="summary-address" :title="proxyHosts.join(', ')">{{ proxyHosts.join(', ') || '未登记' }}</strong>
             <span class="summary-meta">
-              {{ proxyEngineLabel }}{{ proxyVersionText ? ` ${proxyVersionText}` : '' }}
+              {{ proxyEngineLabel }}{{ proxyVersionText ? ` ${proxyVersionText}` : '' }}{{ proxyBackendSummary ? ` · ${proxyBackendSummary}` : '' }}
             </span>
             <t-tag
               size="small"
@@ -620,7 +620,7 @@ function proxyAgentFor(host: string) {
   return (activeGroup.value?.agents ?? []).find((agent) => agent.ip === host || agent.host === host)
 }
 const proxyStates = computed(() => proxyHosts.value.map((host) =>
-  proxyAgentFor(host)?.os?.proxyState?.[proxyEngine.value as 'haproxy' | 'nginx'],
+  proxyAgentFor(host)?.os?.proxyState?.haproxy,
 ))
 const proxyAllRunning = computed(() =>
   proxyStates.value.length > 0 && proxyStates.value.every((state) => state?.active === true),
@@ -635,8 +635,8 @@ const proxyStatusLabel = computed(() => {
 })
 const proxyEngineLabel = computed(() => {
   if (proxyEngine.value === 'haproxy') return 'HAProxy'
-  if (proxyEngine.value === 'nginx') return 'nginx'
-  return proxyEngine.value || '未配置'
+  if (proxyEngine.value) return `${proxyEngine.value}（不支持）`
+  return '未配置'
 })
 const proxyVersionText = computed(() => {
   if (!proxyEngineValid.value) return ''
@@ -644,12 +644,20 @@ const proxyVersionText = computed(() => {
   const targets = new Set(proxyHosts.value)
   for (const agent of activeGroup.value?.agents ?? []) {
     if (!targets.has(agent.ip ?? '') && !targets.has(agent.host ?? '')) continue
-    const version = agent.os?.proxy?.[proxyEngine.value as 'haproxy' | 'nginx']
+    const version = agent.os?.proxy?.haproxy
     if (version) versions.add(version)
   }
   return versions.size > 0 ? [...versions].join(' / ') : '版本未上报'
 })
-const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy' || proxyEngine.value === 'nginx')
+const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy')
+const proxyBackendSummary = computed(() => {
+  const servers = proxyHosts.value
+    .map((host) => proxyAgentFor(host)?.proxy?.servers ?? [])
+    .find((items) => items.length > 0) ?? []
+  if (servers.length === 0) return ''
+  const up = servers.filter((server) => server.status === 'UP').length
+  return `${up}/${servers.length} 后端 UP`
+})
 
 function hostList(value: unknown): string[] {
   const text = Array.isArray(value) ? value.join(',') : String(value ?? '')
@@ -764,7 +772,7 @@ async function applyProxyFromMonitor() {
   try {
     const results = await applyProjectProxy(
       configProjectId.value,
-      proxyEngine.value as 'haproxy' | 'nginx',
+      proxyEngine.value,
       proxyEndpoint.value,
     )
     const failed = results.filter((item) => !item.ok)

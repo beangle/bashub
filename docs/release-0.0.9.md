@@ -5,7 +5,7 @@
 计划 tag：`v0.0.9`
 
 本版本把代理下发收敛为 **ZIP bundle**，并让管理台可以直接下载同一份 bundle；
-HAProxy/Nginx 配置、证书和 Micdn 路径一次生成，不再要求节点常驻 setline agent。
+HAProxy 配置、证书和 Micdn 路径一次生成，不再要求节点常驻 setline agent。
 同时把 Project 的 Maven/NPM/Native 上游收敛到本地 micdn：server.xml 指向节点本地仓库，
 micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 
@@ -16,7 +16,7 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - 新增机器下载接口：
 
   ```text
-  GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy|nginx
+  GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy
   ```
 
   使用 Project token，返回 `application/zip`。
@@ -24,7 +24,7 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - 新增管理台下载接口：
 
   ```text
-  GET /api/bashub/config/projects/{id}/proxy-bundle?engine=haproxy|nginx
+  GET /api/bashub/config/projects/{id}/proxy-bundle?engine=haproxy
   ```
 
   只使用登录会话，不需要 Project key。
@@ -33,8 +33,8 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 
   ```text
   manifest.json
-  config/haproxy.cfg   或 config/nginx.conf
-  config/bas-routes.map   # 仅 HAProxy
+  config/haproxy.cfg
+  config/bas-routes.map
   certificate/cert.pem
   certificate/key.pem
   ```
@@ -49,17 +49,15 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - HAProxy 主配置内联 backend 和 `use_backend`，不再依赖 setline map/fragment。
 - HAProxy 路由使用 `map_beg`；map 条目按路径字典倒排，仅用于人工检查，匹配仍由
   HAProxy 选择最长前缀。
-- 不再生成 HAProxy stats socket / `/status` 页面，也不再生成 Nginx `stub_status`；
-  避免默认暴露状态和硬编码凭据。
+- 不再生成 HAProxy `/status` 页面；避免默认暴露状态和硬编码凭据。
 - 移除 HAProxy `ssl-default-bind-ciphers PROFILE=SYSTEM` 等 OpenSSL 3-only 默认值，
   并把 `http-request` 放到 `redirect` 前，兼容 HAProxy 3.4.1。
 - 修复 HAProxy 生成配置缺少 `backend micdn`：map 已有 micdn 路由，但主配置未输出
-  对应 backend；Nginx 的 micdn upstream 保持原逻辑。
+  对应 backend。
 - 修复 `bind` 的证书/密码套件空格和 `server` 缺少名字导致的 HAProxy 配置错误。
 - 恢复 HAProxy 旧配置的 `/var/run/haproxy.pid`、HTTPS 条件
   `X-Forwarded-Port`、默认 `balance roundrobin` / `check`，并补回 Micdn 的
   `/blob`、`/static` 路径；`/std/spa` 由 webapp/www 配置推导。
-- Nginx 主配置内联 upstream 和 location。
 - 所有路由按最长前缀优先生成：
 
   ```text
@@ -74,6 +72,15 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - Micdn 服务器登记字段从 `adminListen` 改为 `host`，代理端口统一取 `listen`；
   `host` 只接受节点地址，填写 `host:port` 会明确报错；服务器只登记一个节点 IP，
   不再要求名称。新增 `20261117-01-micdn-server-host-port.sql` 清理历史数据中的端口。
+
+### 端点健康
+
+- 代理 bundle 的 HAProxy 配置增加只读 `stats socket /run/haproxy-bas.sock`；basagent 在
+  `report:health.proxy` 中上报每个后端 server 的 `status` / `checkStatus` / `lastChangeSeconds`。
+- 新增 `bas.mon_endpoint_health`（迁移 `20261128-04-endpoint-health.sql`），每个
+  `(project, 节点 IP)` 只保留最新快照；节点离线时显示最后已知并标记过期。
+- 新增 `GET /api/bashub/monitor/agents/{project}/endpoints`；PC 项目详情 Proxy 页增加
+  「端点运行状态」，PC/手机端节点摘要显示 `x/y 后端 UP`。
 
 ### Micdn 配置与运维
 
@@ -147,7 +154,7 @@ Project 详情的「概览」、各详情卡片的标题与说明，以及 Micdn
 
 ### 外部路由
 
-Project 代理详情增加外部路由入口，页面为独立路由 `/config/projects/{id}/external-routes`，不占菜单。每条路由配置 `path -> host:port`，可启用/停用；启用的路由进入 HAProxy map 和 Nginx location。
+Project 代理详情增加外部路由入口，页面为独立路由 `/config/projects/{id}/external-routes`，不占菜单。每条路由配置 `path -> host:port`，可启用/停用；启用的路由进入 HAProxy map。
 
 ### HAProxy 路由 map 预览
 
@@ -221,6 +228,12 @@ jsonb：`ip -> {hash, at}`）。`GET /config/projects/{id}/proxy-state` 用当�
 ### 群集内嵌服务管理
 
 群集编辑页内直接展示服务表，可在当前上下文新增、编辑、删除服务。
+
+### 引擎不再绑定配置
+
+引擎管理去掉「配置」列和表单项，`bas.cfg_engines.project_id` 一并删除（迁移
+`20261128-03-engine-drop-project.sql`）。引擎是可复用的容器定义，由群集通过 `engine_id` 引用，
+不再归属于某个 Project。
 
 ### 服务表单
 
@@ -360,7 +373,8 @@ maven/npm/native/www/static 的 `base` 固定为 `{micdn.home}/maven`、`{micdn.
 ## 升级
 
 - 数据库有迁移：按 `db/postgresql/migrate/` 的文件顺序执行；本版本新增 `20261124-01`、`20261124-02`、
-  `20261125-01`、`20261127-01`、`20261127-02`、`20261128-01`、`20261128-02`（组件版本缓存、打包类型去 `bin`、代理应用状态、手工启停记录等）。
+  `20261125-01`、`20261127-01`、`20261127-02`、`20261128-01`、`20261128-02`、`20261128-03`
+  （组件版本缓存、打包类型去 `bin`、代理应用状态、手工启停记录、引擎删除 `project_id` 等）。
 - 本地 micdn 需要 **micdn 0.4.2** 及以上，才能使用 native `<remote>` 和 SNAPSHOT 上传自动 metadata；
   旧 micdn 会忽略这些新配置，native 缺失仍 404。
 - `basctl proxy` 应升级到 0.0.3 及以上，使用 ZIP bundle；`proxy:apply` 还需要对应版本的

@@ -30,7 +30,6 @@ export interface AgentDiskInfo {
 
 export interface AgentProxySnapshot {
   haproxy?: string
-  nginx?: string
 }
 
 export interface AgentMicdnSnapshot {
@@ -51,7 +50,7 @@ export interface AgentOsSnapshot {
   mem?: AgentMemInfo
   disk?: AgentDiskInfo[]
   proxy?: AgentProxySnapshot
-  proxyState?: { haproxy?: AgentProxyState; nginx?: AgentProxyState }
+  proxyState?: { haproxy?: AgentProxyState }
   micdn?: AgentMicdnSnapshot
 }
 
@@ -142,6 +141,9 @@ export interface AgentStatus {
   basReport?: AgentBasSnapshot
   healthAt?: string
   health?: AgentHealth[]
+  proxyAt?: string
+  proxyAgeSeconds?: number
+  proxy?: AgentProxyHealth
 }
 
 /** 当前组正在进行的 LinkMutex 连接尝试。 */
@@ -155,6 +157,40 @@ export interface AgentHealth {
   id: string
   state: 'running' | 'stopped' | 'error'
   rssBytes?: number
+}
+
+export interface AgentProxyServer {
+  backend?: string
+  name?: string
+  addr?: string
+  status?: string
+  checkStatus?: string
+  lastChangeSeconds?: number
+}
+
+export interface AgentProxyHealth {
+  endpoint?: string
+  available?: boolean
+  servers?: AgentProxyServer[]
+  truncated?: boolean
+}
+
+export interface EndpointHealthNode {
+  ip: string
+  online: boolean
+  sampledAt: string
+  ageSeconds: number
+  stale: boolean
+  endpoint?: string
+  available: boolean
+  servers: AgentProxyServer[]
+  truncated?: boolean
+}
+
+export interface EndpointHealth {
+  name: string
+  domain?: string
+  nodes: EndpointHealthNode[]
 }
 
 /** `GET /api/bashub/monitor/agents/summary`：在线列表轮询用的轻量摘要。 */
@@ -226,6 +262,14 @@ export interface AgentServiceResult {
 export async function listAgents(): Promise<AgentStatus[]> {
   const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(apiPath('monitor', '/agents/status'))
   return result.agents ?? []
+}
+
+/** 代理端点健康：在线节点优先，离线节点用最后一份入库快照。 */
+export async function getProjectEndpointHealth(project: string): Promise<EndpointHealth[]> {
+  const result = await apiClient.getPlain<{ endpoints?: EndpointHealth[] }>(
+    apiPath('monitor', `/agents/${encodeURIComponent(project)}/endpoints`),
+  )
+  return result.endpoints ?? []
 }
 
 /** 在线列表轻量摘要：不带 OS 与 webapps，适合手机端项目列表与 30 秒轮询。 */

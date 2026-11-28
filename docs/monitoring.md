@@ -1,10 +1,10 @@
 # 监控与部署状态使用说明
 
-本文面向日常运维：在 PC 或手机上看实例是否需要重启、如何确认新版本已经生效，以及启停记录、代理配置状态和日志的入口与边界。
+本文面向日常运维：在 PC 或手机上看实例是否需要重启、如何确认新版本已经生效，以及启停记录、代理配置状态、端点健康和日志的入口与边界。
 
 ## 1. 数据从哪里来
 
-监控不直接读客户机，所有判断都基于 agent 的 `report:bas`：
+监控不直接读客户机，实例判断基于 agent 的 `report:bas`，代理后端健康基于 `report:health.proxy`：
 
 - `basReport.instances`：**正在运行**的实例；每个实例带 `id`、`pid`、`httpPort`、`started`、`webapps[]`，每个 webapp 带 `uri`、`context`、`urls`。
   `uri` 是 `gav://groupId:artifactId:packaging[:classifier]:version`，版本就在里面。
@@ -101,7 +101,26 @@ PC/手机通过 hub 触发的 `start` / `stop` / `restart` 都会写入 `bas.mon
 - 手工在 hub 外改客户机文件或启停实例，不在检测和记录范围内。
 - 部署状态不能代替应用自身的健康检查；它只回答“运行中的版本/上下文是否与配置一致、配置是否已经到节点”。
 
-## 8. 相关文档
+## 8. 端点健康
+
+代理节点在 `report:health.proxy` 里上报它所代理的每个后端 server
+（`backend/name/addr/status/checkStatus/lastChangeSeconds`），数据来自本机 HAProxy stats socket。
+hub 只保留每个 `(project, 节点 IP)` 的最新快照（`bas.mon_endpoint_health`），不存历史采样；
+节点离线时用最后一份，并标记为过期。
+
+- `available:false`：节点没有 stats socket（例如旧 bundle 或没装好），显示「统计不可用」。
+- 连接不到 socket、但节点在线：同样按「统计不可用」处理，不能拿旧快照冒充现状。
+- `sampledAt` 超过两个采样周期：显示「数据过期」；落在 07:00–22:00 窗口外时没有新采样，不要当成宕机。
+- 端点整体：所有 backend 都没有 UP 才红；某个 backend 全 DOWN 是「部分不可用」；单台 server DOWN 只放在明细里。
+- `lastChangeSeconds` 是采样时刻的“已持续秒数”，页面按采样时间换算，不直接当实时值。
+
+入口：PC 项目详情「Proxy」页的「端点运行状态」卡片；PC 监控在线节点的 Proxy 摘要显示 `x/y 后端 UP`；
+手机端项目概览的代理组件摘要同样显示。数据接口是
+`GET /api/bashub/monitor/agents/{project}/endpoints`。
+
+边界：不计算速率、不做历史趋势；要看“什么时候掉过”，后续用状态切换事件表，不存全量采样。
+
+## 9. 相关文档
 
 - 页面与 API 对照：[frontend-routes.md](frontend-routes.md)
 - 监控 API 字段：[frontend-api.md](frontend-api.md)

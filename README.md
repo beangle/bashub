@@ -121,7 +121,7 @@ src/bashub/                 业务：BAS 控制台这一份
   resources.d   管理台资源的定义（表名/列/关系/集合/派生属性）
   demo.d        内存后端的演示数据（只供测试显式使用）
   store.d       服务层装配 + bashub 的 fillDefaults（配置的 key）
-  project/      Project 名称/IP 校验、配置分发共享快照、server.xml / haproxy / nginx /
+  project/      Project 名称/IP 校验、配置分发共享快照、server.xml / haproxy /
                 EMS 菜单 / micdn 资产清单 / 主机脚本
   menus.d       应用资源/菜单 XML 的导入导出
   route.d       bashub 自己的端点 configs/sessions + 把通用 CRUD 挂上同一张 router
@@ -172,7 +172,7 @@ src/bashub/                 业务：BAS 控制台这一份
   下载端点也接受用户名是 Project 名的 HTTP Basic，不再依赖可伪造的 `ip` 头；server.xml 只收窄到
   本 Project 的 farms/hosts/webapps 及其引用到的 engines、servers、artifacts。管理台另用
   `GET /api/bashub/config/projects/{id}/server`（登录会话鉴权）查看同一份结果。
-  `GET /api/bashub/config/{project}/proxy` 按 endpoint 的 engine 输出 haproxy / nginx；
+  `GET /api/bashub/config/{project}/proxy` 按 endpoint 输出 haproxy 配置；
   HAProxy 主配置内联 backend 和按最长前缀排序的 `use_backend` 规则，只有带 targets 的
   webapp 参与，按 farm + server 集合分组。proxy 下载使用同样的 Bearer 凭证。server.xml 里的
   server.xml 的 `repository` / `snapshot-repo` / `native-repo` 不再使用 Project 的公网远程仓库，
@@ -180,9 +180,9 @@ src/bashub/                 业务：BAS 控制台这一份
   时三个元素都不生成。三个仓库的 `token` 都是 Project 的 Micdn `<auth download-key>`；key 缺失时
   bashub 生成 `qualifiedName.<随机串>` 并保存，同一 Project 的所有 Micdn 节点共用。
   PEM 公钥证书与私钥单独存放在 `cfg_project_certificates`，管理台只回显公钥，私钥保存后不再回显。
-  `GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy|nginx` 按 endpoint 的引擎返回
-  `application/zip`：`manifest.json`、`config/haproxy.cfg` 或 `config/nginx.conf`、HAProxy 的路由 map、证书和私钥。manifest 中记录每个文件的 role、相对路径和
-  SHA-256。配置由 bashub 渲染；节点可手工执行 `basctl proxy apply --engine=...`，也可由管理台
+  `GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy` 返回
+  `application/zip`：`manifest.json`、`config/haproxy.cfg`、HAProxy 的路由 map、证书和私钥。manifest 中记录每个文件的 role、相对路径和
+  SHA-256。配置由 bashub 渲染；节点可手工执行 `basctl proxy apply --engine=haproxy`，也可由管理台
   `POST /api/bashub/config/projects/{id}/proxy/apply` 经在线 basagent 下载并触发本机 polkit helper。
   两者最终都只做校验、落盘和 `systemctl reload`；不需要 setline 的 peer 读取接口。
   `GET /api/bashub/ems/{project}/menus/{appName}`
@@ -438,6 +438,10 @@ ems 根目录固定为 `/var/lib/bas/.ems`，实际 project 是 `/var/lib/bas/.e
   `bas.mon_server_samples` 每个 project/采样点一行（`project_id + sampled_at + servers JSONB`）；
   采样由 hub 在 `<agent health-interval>` 窗口内主动触发，同一 project 下多台 agent 的 health 先合并成一份
   再入库（同一分钟重复触发用最新合并结果覆盖），数据保留 180 天。
+- **端点健康**：代理节点在 `report:health.proxy` 里上报后端 server 健康，hub 只保留每个
+  `(project, 节点 IP)` 的最新快照（`bas.mon_endpoint_health`），节点离线时显示最后一份并标记过期；
+  `GET /api/bashub/monitor/agents/{project}/endpoints` 合并在线快照与入库快照。项目详情 Proxy 页、
+  在线节点摘要与手机项目概览展示 `x/y 后端 UP`。
 - **`/api/bashub/config|ems|micdn/{project}` 配置分发**：server.xml、反代配置、EMS 菜单、micdn 配置与主机脚本
   均已改为 D 侧直接渲染，不再依赖 Freemarker 模板运行时。
 - **其余定制动作**：`projects/{id}/reset-key`、`webapps/upgrade`、`hosts/{id}/webapps`、

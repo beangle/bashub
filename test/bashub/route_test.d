@@ -25,6 +25,8 @@ import beangle.data.resource : Registry;
 import beangle.data.value : jsonText;
 import beangle.jsonapi.store : Store;
 
+import core.time : MonoTime;
+
 import vibe.data.json : Json, parseJson, parseJsonString;
 import vibe.http.common : HTTPMethod;
 import vibe.http.server : HTTPServerRequestHandler, createTestHTTPServerRequest, createTestHTTPServerResponse,
@@ -368,6 +370,38 @@ unittest {
   assert(item["basReport"].type == Json.Type.undefined);
 }
 
+@("agents/endpoints merges the live proxy snapshot with endpoint ips") unittest {
+  auto agents = new AgentRegistry();
+  auto router = newRouter(false, agents);
+  auto session = agents.attach("openurp.prod", "1002", "10.0.0.20");
+  Envelope health;
+  assert(parse(`{"type":"report:health","at":"2026-10-16T10:00:01+08:00",
+      "body":{"servers":[{"id":"platform.server1","state":"running"}],
+        "proxy":{"endpoint":"edge-web","available":true,
+          "servers":[{"backend":"app","name":"s1","addr":"10.0.0.11:8080","status":"UP",
+                      "checkStatus":"L4OK","lastChangeSeconds":3600},
+                     {"backend":"app","name":"s2","addr":"10.0.0.12:8080","status":"DOWN",
+                      "checkStatus":"L4CON","lastChangeSeconds":60}]}}}`, health));
+  session.accept(health);
+
+  auto ex = call(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/monitor/agents/openurp.prod/endpoints");
+  assert(ex.status == 200, ex.body);
+  auto endpoints = parseJson(ex.body)["endpoints"].get!(Json[]);
+  assert(endpoints.length == 2);
+  Json target;
+  foreach (endpoint; endpoints)
+    if (endpoint["name"].get!string == "edge-web")
+      target = endpoint;
+  assert(target.type == Json.Type.object);
+  auto node = target["nodes"].get!(Json[])[0];
+  assert(node["ip"].get!string == "10.0.0.20");
+  assert(node["online"].get!bool);
+  assert(node["available"].get!bool);
+  assert(!node["stale"].get!bool);
+  assert(node["servers"].get!(Json[]).length == 2);
+}
+
 @("agents/history validates and forwards the query") unittest {
   auto history = new FakeAgentHistory();
   auto router = newRouter(false, new AgentRegistry(history));
@@ -620,7 +654,7 @@ unittest {
   ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/config/projects/1002/proxy?endpoint=edge-web");
   assert(ex.status == 200, ex.body);
   assert(ex.contentType == "text/plain");
-  assert(ex.body.canFind("upstream prod-farm{"));
+  assert(ex.body.canFind("backend prod-farm"));
 
 
 }
@@ -633,8 +667,8 @@ unittest {
       ["Authorization": "Bearer fedcba9876543210fedcba9876543210"]);
   assert(ex.status == 200, ex.body);
   assert(ex.contentType == "text/plain");
-  assert(ex.body.canFind("upstream prod-farm{"));
-  assert(ex.body.canFind("location /bas {"));
+  assert(ex.body.canFind("backend prod-farm"));
+  assert(ex.body.canFind("map_beg(/etc/haproxy/bas-routes.map)"));
 
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/config/openurp.prod/proxy",
@@ -676,7 +710,7 @@ unittest {
   auto router = newRouter();
   auto auth = ["Authorization": "Bearer openurp.prod:fedcba9876543210fedcba9876543210"];
   auto ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=nginx&endpoint=edge-web", auth);
+      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=haproxy&endpoint=edge-web", auth);
   assert(ex.status == 200, ex.body);
   assert(ex.contentType == "application/zip");
   import std.zip : ZipArchive;
@@ -685,33 +719,38 @@ unittest {
   zip.expand(manifest);
   auto manifestText = cast(string) manifest.expandedData;
   auto doc = parseJson(manifestText);
-  assert(doc["engine"].get!string == "nginx");
+  assert(doc["engine"].get!string == "haproxy");
   assert(doc["endpoint"].get!string == "edge-web");
-  assert(doc["files"]["config"]["path"].get!string == "config/nginx.conf");
+  assert(doc["files"]["config"]["path"].get!string == "config/haproxy.cfg");
   string readMember(string name) {
     auto member = zip.directory[name];
     zip.expand(member);
     return cast(string) member.expandedData;
   }
-  auto config = readMember("config/nginx.conf");
+  auto config = readMember("config/haproxy.cfg");
+  auto routeMap = readMember("config/bas-routes.map");
   auto cert = readMember("certificate/cert.pem");
   auto key = readMember("certificate/key.pem");
-  assert(config.canFind("upstream prod-farm{"));
+  assert(config.canFind("# HAProxy main configuration"));
+  assert(config.canFind("bind *:443 ssl crt /etc/haproxy/certs/edge-web.bundle.pem"));
+  assert(config.canFind("backend prod-farm"));
+  assert(routeMap.canFind("/bas  prod-farm"));
   assert(cert.canFind("BEGIN CERTIFICATE"));
   assert(key.canFind("BEGIN PRIVATE KEY"));
   string sha256Lower(string text) {
     return toHexString!(LetterCase.lower)(sha256Of(text)).idup;
   }
   assert(doc["files"]["config"]["sha256"].get!string == sha256Lower(config));
+  assert(doc["files"]["routeMap"]["sha256"].get!string == sha256Lower(routeMap));
   assert(doc["files"]["certificate"]["sha256"].get!string == sha256Lower(cert));
   assert(doc["files"]["privateKey"]["sha256"].get!string == sha256Lower(key));
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=nginx&endpoint=edge-web&cert-dir=/etc/custom/certs", auth);
+      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=haproxy&endpoint=edge-web&cert-dir=/etc/custom/certs", auth);
   assert(ex.status == 200, ex.body);
   zip = new ZipArchive(cast(ubyte[]) ex.body.dup);
-  auto custom = readMember("config/nginx.conf");
-  assert(custom.canFind("ssl_certificate /etc/custom/certs/edge-web.pem;"));
+  auto custom = readMember("config/haproxy.cfg");
+  assert(custom.canFind("ssl crt /etc/custom/certs/edge-web.bundle.pem"));
 
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=haproxy&endpoint=edge-ip", auth);
@@ -727,20 +766,31 @@ unittest {
 
   // 管理台按登录会话下载 ZIP，不要求 Project key。
   ex = call(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/config/projects/1002/proxy-bundle?engine=nginx&endpoint=edge-web");
+      "http://localhost/api/bashub/config/projects/1002/proxy-bundle?engine=haproxy&endpoint=edge-web");
   assert(ex.status == 200, ex.body);
   assert(ex.contentType == "application/zip");
   zip = new ZipArchive(cast(ubyte[]) ex.body.dup);
   assert(zip.directory["manifest.json"] !is null);
-  assert(zip.directory["config/nginx.conf"] !is null);
+  assert(zip.directory["config/haproxy.cfg"] !is null);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=nginx&endpoint=edge-ip", auth);
+      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=nginx&endpoint=edge-web", auth);
   assert(ex.status == 400, ex.body);
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=nginx&endpoint=edge-web",
       ["Authorization": "Bearer openurp.prod:wrong"]);
   assert(ex.status == 401);
+}
+
+@("proxy bundle rejects endpoints whose engine is not haproxy") unittest {
+  auto reg = hubRegistry();
+  auto store = createHubStore(reg, testDao(reg));
+  assert(store.updateColumns(reg.find("endpoints"), "9001", ["engine": Json("nginx")]));
+  auto router = newRouterWith(reg, store);
+  auto auth = ["Authorization": "Bearer openurp.prod:fedcba9876543210fedcba9876543210"];
+  auto ex = callWithHeaders(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/config/openurp.prod/proxy-bundle?engine=haproxy&endpoint=edge-web", auth);
+  assert(ex.status == 400, ex.body);
 }
 
 @("project routes are derived from the live agent bas report") unittest {
@@ -1545,7 +1595,7 @@ unittest {
   assert(body["ip"].get!string == "10.0.0.20");
   assert(body["endpoints"].get!(Json[]).length == 1);
   assert(body["endpoints"][0]["name"].get!string == "edge-web");
-  assert(body["endpoints"][0]["engine"].get!string == "nginx");
+  assert(body["endpoints"][0]["engine"].get!string == "haproxy");
 
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/config/openurp.prod/endpoints?ip=10.0.0.99",

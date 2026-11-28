@@ -180,7 +180,7 @@ Freemarker 模板运行时，不属于 JSON:API。
 | URL | 说明 |
 |---|---|
 | `GET /api/bashub/config/{project}/server` | 服务器/集群配置；`Authorization: Bearer <project>:<project.key>` 鉴权。`repository` / `snapshot-repo` / `native-repo` 指向该 Project 的本地 micdn（`servers[].host` + `listen` 端口）；没有 host 时三个元素都不生成。所有 repo 的 `token` 取 Project 的 micdn `<auth download-key>`，缺失时生成 `qualifiedName.<随机串>`；多个 micdn 地址按位置重复同一个 token。不再生成 `<host>` 的 setline 端口、`<setline>` 或 `setline-hostname`。不输出通道凭证 |
-| `GET /api/bashub/config/{project}/proxy` | 反向代理配置（haproxy/nginx，按 endpoint 的 engine 选择模板）；使用同样的 Project 令牌。输出完整配置：HAProxy 内联 backend 和 `use_backend`，Nginx 内联 upstream/location，并包含 Micdn 路径。新客户端应优先使用 `proxy-bundle` |
+| `GET /api/bashub/config/{project}/proxy` | 反向代理配置（haproxy）；使用同样的 Project 令牌。输出完整配置：HAProxy 内联 backend 和 `use_backend`，并包含 Micdn 路径。新客户端应优先使用 `proxy-bundle` |
 | `GET /api/bashub/config/{project}/certificate` | Project 的 PEM 公钥证书（可含完整证书链）；使用同样的 Project 令牌。未配置时返回空 Body |
 | `GET /api/bashub/config/{project}/certificate-key` | Project 的 PEM 私钥；只允许机器令牌下载，`Cache-Control: no-store`。未配置时返回空 Body。管理台永远只返回固定掩码 |
 
@@ -189,9 +189,9 @@ Freemarker 模板运行时，不属于 JSON:API。
 | `GET /api/bashub/config/{project}/script/{host}` | 主机脚本（按依赖排序） |
 | `WS /api/bashub/monitor/agents/{project}/channel` | 节点通道：basctl 主动连上来的 WebSocket（**不是** HTTP 接口，握手用 `Authorization: Bearer <project>:<Project.key>`，兼容只发 key），见下 |
 | `GET /api/bashub/config/projects/{id}/server` | 管理台查看最终 server.xml；登录会话鉴权 |
-| `GET /api/bashub/config/{project}/proxy-bundle` | `engine=haproxy\|nginx`；返回 ZIP bundle（manifest、配置、证书、私钥），节点用 Project 凭证鉴权 |
+| `GET /api/bashub/config/{project}/proxy-bundle` | `engine=haproxy`；返回 ZIP bundle（manifest、配置、证书、私钥），节点用 Project 凭证鉴权 |
 | `GET /api/bashub/config/projects/{id}/proxy-bundle` | 管理台按登录会话下载同一份 ZIP bundle，不需要 Project key |
-| `GET /api/bashub/config/projects/{id}/proxy` | 管理台查看所选引擎的最终代理配置；登录会话鉴权 |
+| `GET /api/bashub/config/projects/{id}/proxy` | 管理台查看 haproxy 的最终代理配置；登录会话鉴权 |
 | `POST /api/bashub/config/projects/{id}/proxy/apply` | 管理台触发代理应用：body `{engine, endpoint}`；按 endpoint 的 `ips` 向在线 agent 下发 `proxy:apply`，返回逐节点 `{host, ok, error?, data?}`；登录会话鉴权 |
 | `GET /api/bashub/config/projects/{id}/proxy-state` | 按 endpoint/IP 返回当前 bundle hash 与最近一次成功应用的记录对比：`{name, engine, hash, nodes:[{ip, state, appliedHash?, appliedAt?}]}`，`state` 为 `applied` / `pending` / `unknown` / `error`；登录会话鉴权 |
 | `GET /api/bashub/config/projects/{id}/certificate` | 管理台读取 PEM 公钥证书与 `keySet`（私钥原文永不回显）；登录会话鉴权 |
@@ -240,6 +240,11 @@ Freemarker 模板运行时，不属于 JSON:API。
   以及 `running` / `stopped` 计数，不携带 OS 与 webapps，供不需要实例明细的调用方使用。SPA 的实例表
   要显示 pid / 端口 / webapps，因此每 30 秒轮询的是完整 `/agents/status`；点节点的“刷新”会先让 agent
   重报再取一次。
+- 读端点健康：`GET /api/bashub/monitor/agents/{project}/endpoints` →
+  `{"endpoints":[{name, domain, nodes:[{ip, online, sampledAt, ageSeconds, stale, available,
+  endpoint?, servers:[{backend,name,addr,status,checkStatus,lastChangeSeconds}]}]}]}`。在线节点的
+  `report:health.proxy` 优先；节点离线时用 `bas.mon_endpoint_health` 的最后一份，并以 `stale` 标记；
+  在线但没报 `proxy` 的节点按「统计不可用」处理，不回退旧快照。
 - 手工启停记录：`GET /api/bashub/monitor/agents/{project}/events?instance=&limit=` 返回 `{data:[{id,instance,action,operator,operatorName,operatorIp,agentIp,ok,detail,at}]}`，最新在前；`limit` 1–500，缺省 100。记录由 `POST .../service/{action}` 写入 `bas.mon_server_events`（含操作人、操作人 IP、执行节点与结果），节点离线/超时/失败也记一条。
 - 读运行历史：`GET /api/bashub/monitor/agents/{project}/history?days=180`。`days` 取 1–180，
   缺省调用方传 180。返回 `{project, projectId, from, to, days, samples:[{at, servers:{id:state}}]}`，

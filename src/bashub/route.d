@@ -465,8 +465,8 @@ class HubService {
     return item;
   }
 
-  /// `GET /api/bashub/config/{project}/proxy`：按 endpoint 的 engine 输出 haproxy / nginx。
-  /// 机器下载与 `config/server` 使用同一个 Project key；未知引擎与不存在的 Project 一样返回 404。
+  /// `GET /api/bashub/config/{project}/proxy`：按 endpoint 输出 haproxy 配置。
+  /// 机器下载与 `config/server` 使用同一个 Project key；不存在的 Project 返回 404。
   /// 未指定 endpoint 时选 default，否则第一个；兼容旧的项目级代理预览。
   private string defaultEndpointName(ProjectContext project) {
     auto endpoints = dataOf(store.search(reg.find("endpoints"), projectEndpointQuery(project.id)));
@@ -508,6 +508,17 @@ class HubService {
         res.writeBody("", HTTPStatus.notFound);
         return;
       }
+      Json endpoint;
+      if (!findEndpointJson(project, endpointName, endpoint)) {
+        res.writeBody("", HTTPStatus.notFound);
+        return;
+      }
+      auto engine = attributeText(endpoint, "engine").strip;
+      if (engine.length && engine != "haproxy") {
+        res.writeBody("endpoint " ~ endpointName ~ " uses " ~ engine ~ "; change it to haproxy",
+            HTTPStatus.badRequest);
+        return;
+      }
       auto text = renderProxyForEndpoint(store, reg, project, endpointName);
       if (text.length == 0) {
         res.writeBody("", HTTPStatus.notFound);
@@ -520,7 +531,7 @@ class HubService {
     }
   }
 
-  /// `GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy|nginx`：
+  /// `GET /api/bashub/config/{project}/proxy-bundle?engine=haproxy`：
   /// 下载可直接安装的代理配置与证书，basctl proxy 只负责校验和落盘。
   void projectProxyBundle(HTTPServerRequest req, HTTPServerResponse res) {
     auto projectName = req.params.get("project", "");
@@ -534,8 +545,10 @@ class HubService {
       return;
     }
     auto engine = req.query.get("engine", "").strip;
-    if (engine != "haproxy" && engine != "nginx") {
-      writeJsonApi(res, errorDocument(400, "引擎非法", "engine must be haproxy or nginx", "engine"),
+    if (engine.length == 0)
+      engine = "haproxy";
+    if (engine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎非法", "engine must be haproxy", "engine"),
           HTTPStatus.badRequest);
       return;
     }
@@ -552,9 +565,12 @@ class HubService {
       return;
     }
     auto endpointEngine = attributeText(endpoint, "engine").strip;
-    if (endpointEngine != engine) {
-      writeJsonApi(res, errorDocument(400, "引擎不匹配",
-          "endpoint " ~ endpointName ~ " uses " ~ endpointEngine, "engine"), HTTPStatus.badRequest);
+    if (endpointEngine.length == 0)
+      endpointEngine = "haproxy";
+    if (endpointEngine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎不受支持",
+          "endpoint " ~ endpointName ~ " uses " ~ endpointEngine ~ "; change it to haproxy", "engine"),
+          HTTPStatus.badRequest);
       return;
     }
     auto certDir = req.query.get("cert-dir", "").strip;
@@ -592,10 +608,9 @@ class HubService {
     if (store.fetchRaw(endpoints, jsonText(endpoint["id"]), row))
       parts.certificate = jsonText(rowGet(row, "certificate"));
     parts.privateKey = jsonText(store.fetchColumn(endpoints, jsonText(endpoint["id"]), "private_key"));
-    parts.configPath = engine == "haproxy" ? "config/haproxy.cfg" : "config/nginx.conf";
+    parts.configPath = "config/haproxy.cfg";
     parts.routeMapFile = "config/bas-routes.map";
-    if (engine == "haproxy")
-      parts.routeMap = renderHaproxyMapForEndpoint(store, reg, project, endpointName, routeMapPath);
+    parts.routeMap = renderHaproxyMapForEndpoint(store, reg, project, endpointName, routeMapPath);
     return parts;
   }
 
@@ -606,7 +621,7 @@ class HubService {
         ~ "    \"config\": {\"path\": \"" ~ parts.configPath ~ "\", \"sha256\": \"" ~ sha256Hex(parts.config) ~ "\"},\n"
         ~ "    \"certificate\": {\"path\": \"certificate/cert.pem\", \"sha256\": \"" ~ sha256Hex(parts.certificate) ~ "\"},\n"
         ~ "    \"privateKey\": {\"path\": \"certificate/key.pem\", \"sha256\": \"" ~ sha256Hex(parts.privateKey) ~ "\"}"
-        ~ (engine == "haproxy" ? ",\n    \"routeMap\": {\"path\": \"" ~ parts.routeMapFile ~ "\", \"sha256\": \"" ~ sha256Hex(parts.routeMap) ~ "\"}" : "")
+        ~ ",\n    \"routeMap\": {\"path\": \"" ~ parts.routeMapFile ~ "\", \"sha256\": \"" ~ sha256Hex(parts.routeMap) ~ "\"}"
         ~ "\n  }\n}\n";
   }
 
@@ -619,8 +634,7 @@ class HubService {
     addZip(zip, parts.configPath, parts.config);
     addZip(zip, "certificate/cert.pem", parts.certificate);
     addZip(zip, "certificate/key.pem", parts.privateKey);
-    if (engine == "haproxy")
-      addZip(zip, parts.routeMapFile, parts.routeMap);
+    addZip(zip, parts.routeMapFile, parts.routeMap);
     return cast(ubyte[]) zip.build().dup;
   }
 
@@ -834,16 +848,19 @@ class HubService {
       return;
     }
     auto endpointEngine = attributeText(endpoint, "engine").strip;
-    if (endpointEngine != "haproxy" && endpointEngine != "nginx") {
-      writeJsonApi(res, errorDocument(400, "引擎非法", "endpoint engine must be haproxy or nginx", "engine"),
+    if (endpointEngine.length == 0)
+      endpointEngine = "haproxy";
+    if (endpointEngine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎不受支持",
+          "endpoint " ~ endpointName ~ " uses " ~ endpointEngine ~ "; change it to haproxy", "engine"),
           HTTPStatus.badRequest);
       return;
     }
     if (engine.length == 0)
       engine = endpointEngine;
-    if (engine != endpointEngine) {
-      writeJsonApi(res, errorDocument(400, "引擎不匹配",
-          "endpoint " ~ endpointName ~ " uses " ~ endpointEngine, "engine"), HTTPStatus.badRequest);
+    if (engine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎非法", "engine must be haproxy", "engine"),
+          HTTPStatus.badRequest);
       return;
     }
 
@@ -935,8 +952,8 @@ class HubService {
     foreach (endpoint; dataOf(store.search(endpointsRes, projectEndpointQuery(project.id)))) {
       auto name = attributeText(endpoint, "name");
       auto engine = attributeText(endpoint, "engine").strip;
-      if (engine != "haproxy" && engine != "nginx")
-        continue;
+      if (engine.length == 0)
+        engine = "haproxy";
       string hash;
       try
         hash = proxyBundleHash(project, engine, name);
@@ -994,8 +1011,10 @@ class HubService {
       return;
     }
     auto engine = req.query.get("engine", "").strip;
-    if (engine != "haproxy" && engine != "nginx") {
-      writeJsonApi(res, errorDocument(400, "引擎非法", "engine must be haproxy or nginx", "engine"),
+    if (engine.length == 0)
+      engine = "haproxy";
+    if (engine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎非法", "engine must be haproxy", "engine"),
           HTTPStatus.badRequest);
       return;
     }
@@ -1007,8 +1026,12 @@ class HubService {
       writeJsonApi(res, errorDocument(404, "代理点不存在", "endpoint not found"), HTTPStatus.notFound);
       return;
     }
-    if (attributeText(endpoint, "engine").strip != engine) {
-      writeJsonApi(res, errorDocument(400, "引擎不匹配", "endpoint uses another engine", "engine"),
+    auto endpointEngine = attributeText(endpoint, "engine").strip;
+    if (endpointEngine.length == 0)
+      endpointEngine = "haproxy";
+    if (endpointEngine != "haproxy") {
+      writeJsonApi(res, errorDocument(400, "引擎不受支持",
+          "endpoint " ~ endpointName ~ " uses " ~ endpointEngine ~ "; change it to haproxy", "engine"),
           HTTPStatus.badRequest);
       return;
     }
@@ -2227,6 +2250,99 @@ class HubService {
       return;
     auto doc = Json.emptyObject;
     doc["agents"] = withProjectInfo(agents.summary);
+    writeJsonApi(res, doc, HTTPStatus.ok);
+  }
+
+  /// `GET /api/bashub/monitor/agents/{project}/endpoints`：代理端点与后端健康。
+  ///
+  /// 在线节点的快照优先；节点离线时用 `mon_endpoint_health` 的最后一份，并带 `stale`。
+  void agentEndpoints(HTTPServerRequest req, HTTPServerResponse res) {
+    if (!requireAuth(req, res, opts))
+      return;
+    auto projectName = req.params.get("project", "");
+    ProjectContext project;
+    if (!findProject(reg, store, projectName, project)) {
+      writeJsonApi(res, errorDocument(404, "项目不存在", "project not found"), HTTPStatus.notFound);
+      return;
+    }
+
+    Json[string] liveByIp;
+    bool[string] onlineIps;
+    foreach (session; agents.sessionsOf(projectName)) {
+      onlineIps[session.ip] = true;
+      if (session.proxyKnown)
+        liveByIp[session.ip] = session.proxyNode();
+    }
+
+    Json[string] storedByIp;
+    auto persisted = agents.endpointLatest(project.id);
+    if (persisted.type == Json.Type.array)
+      foreach (item; persisted.get!(Json[])) {
+        auto ip = jsonText(item["ip"]).strip;
+        if (ip.length > 0)
+          storedByIp[ip] = item;
+      }
+
+    auto staleAfter = cfg.agentHealthIntervalSeconds > 0
+        ? cast(long) cfg.agentHealthIntervalSeconds * 2 : 900L;
+    Json[] endpoints;
+    foreach (endpoint; dataOf(store.search(reg.find("endpoints"), projectEndpointQuery(project.id)))) {
+      Json[] nodes;
+      foreach (part; attributeText(endpoint, "ips").split(",")) {
+        auto ip = part.strip;
+        if (ip.length == 0)
+          continue;
+        Json node = Json.emptyObject;
+        node["ip"] = Json(ip);
+        Json snapshot;
+        long age = -1;
+        if (auto live = ip in liveByIp) {
+          node["online"] = Json(true);
+          node["sampledAt"] = (*live)["sampledAt"];
+          if ((*live)["ageSeconds"].type == Json.Type.int_)
+            age = (*live)["ageSeconds"].get!long;
+          snapshot = (*live)["snapshot"];
+        } else if (ip in onlineIps) {
+          // 节点在线但没报 proxy：说明它没有应用代理或还没到第一个采样点，
+          // 不能拿旧库里的快照冒充现状。
+          node["online"] = Json(true);
+          node["sampledAt"] = Json("");
+        } else if (auto stored = ip in storedByIp) {
+          node["online"] = Json(false);
+          node["sampledAt"] = (*stored)["sampledAt"];
+          if ((*stored)["ageSeconds"].type == Json.Type.int_)
+            age = (*stored)["ageSeconds"].get!long;
+          snapshot = (*stored)["snapshot"];
+        } else {
+          node["online"] = Json(false);
+          node["sampledAt"] = Json("");
+        }
+        node["ageSeconds"] = Json(age);
+        node["stale"] = Json(age >= 0 && age >= staleAfter);
+        bool available;
+        if (snapshot.type == Json.Type.object) {
+          if (snapshot["available"].type == Json.Type.bool_)
+            available = snapshot["available"].get!bool;
+          if (snapshot["endpoint"].type == Json.Type.string)
+            node["endpoint"] = snapshot["endpoint"];
+          if (snapshot["servers"].type == Json.Type.array)
+            node["servers"] = snapshot["servers"];
+          if (snapshot["truncated"].type == Json.Type.bool_)
+            node["truncated"] = snapshot["truncated"];
+        }
+        node["available"] = Json(available);
+        if (node["servers"].type == Json.Type.undefined)
+          node["servers"] = Json(Json[].init);
+        nodes ~= node;
+      }
+      endpoints ~= Json([
+        "name": Json(attributeText(endpoint, "name")),
+        "domain": Json(attributeText(endpoint, "domain")),
+        "nodes": Json(nodes)
+      ]);
+    }
+    auto doc = Json.emptyObject;
+    doc["endpoints"] = Json(endpoints);
     writeJsonApi(res, doc, HTTPStatus.ok);
   }
 
@@ -3554,6 +3670,7 @@ HTTPServerRequestHandler buildHubRouter(HubConfig cfg, Registry reg, Store store
   // monitor：在线节点、日志与实例启停
   router.get(api.monitor ~ "/agents/summary", &hub.agentSummary);
   router.get(api.monitor ~ "/agents/status", &hub.agentStatus);
+  router.get(api.monitor ~ "/agents/:project/endpoints", &hub.agentEndpoints);
   router.get(api.monitor ~ "/agents/:project/history", &hub.agentHistory);
   router.get(api.monitor ~ "/agents/:project/events", &hub.agentServiceEvents);
   router.get(api.monitor ~ "/agents/:project/agent-log", &hub.agentOwnLog);

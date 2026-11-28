@@ -21,6 +21,7 @@ import beangle.security.cas : CasConfig, CasSessionRepo;
 import beangle.security.session : SessionRepo;
 
 import bashub.agent.registry : AgentRegistry;
+import bashub.agent.endpointhealth : PostgresEndpointHealthStore;
 import bashub.agent.history : PostgresAgentHistoryStore;
 import beangle.data.query : Query;
 import beangle.data.value : jsonGet, jsonText;
@@ -172,8 +173,9 @@ int main(string[] args) {
         security.warmup();
     }
     auto agentHistory = new PostgresAgentHistoryStore(cfg.dbUrl);
+    auto endpointHealth = new PostgresEndpointHealthStore(cfg.dbUrl);
     listener = listenHTTP(settings,
-        buildHubRouter(cfg, reg, store, sessions, new AgentRegistry(agentHistory), security));
+        buildHubRouter(cfg, reg, store, sessions, new AgentRegistry(agentHistory, endpointHealth), security));
     logInfo("bashub listening on %s, api prefix %s", addr.toString, cfg.apiPrefix);
     scheduleArtifactRefresh(cfg, reg, store);
   } catch (Exception e) {

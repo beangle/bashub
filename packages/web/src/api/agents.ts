@@ -30,7 +30,6 @@ export interface AgentDiskInfo {
 
 export interface AgentProxySnapshot {
   haproxy?: string
-  nginx?: string
 }
 
 export interface AgentMicdnSnapshot {
@@ -49,7 +48,7 @@ export interface AgentOsSnapshot {
   mem?: AgentMemInfo
   disk?: AgentDiskInfo[]
   proxy?: AgentProxySnapshot
-  proxyState?: { haproxy?: AgentProxyState; nginx?: AgentProxyState }
+  proxyState?: { haproxy?: AgentProxyState }
   micdn?: AgentMicdnSnapshot
 }
 
@@ -140,6 +139,10 @@ export interface AgentStatus {
   basReport?: AgentBasSnapshot
   healthAt?: string
   health?: AgentHealth[]
+  /** 最近一份代理后端健康快照；只有代理节点才有。 */
+  proxyAt?: string
+  proxyAgeSeconds?: number
+  proxy?: AgentProxyHealth
 }
 
 /** 当前组正在进行的 LinkMutex 连接尝试。 */
@@ -153,6 +156,24 @@ export interface AgentHealth {
   id: string
   state: 'running' | 'stopped' | 'error'
   rssBytes?: number
+}
+
+/** 代理节点上报的一个后端 server；字段原值来自 HAProxy。 */
+export interface AgentProxyServer {
+  backend?: string
+  name?: string
+  addr?: string
+  status?: string
+  checkStatus?: string
+  lastChangeSeconds?: number
+}
+
+/** `report:health.proxy`：代理节点所代理的后端健康。 */
+export interface AgentProxyHealth {
+  endpoint?: string
+  available?: boolean
+  servers?: AgentProxyServer[]
+  truncated?: boolean
 }
 
 /** `GET /api/bashub/monitor/agents/summary`：在线列表轮询用的轻量摘要。 */
@@ -224,6 +245,33 @@ export interface AgentServiceResult {
 export async function listAgents(): Promise<AgentStatus[]> {
   const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(apiPath('monitor', '/agents/status'))
   return result.agents ?? []
+}
+
+/** 一个代理端点节点的健康：在线时来自 agent，离线时来自最后一次入库的快照。 */
+export interface EndpointHealthNode {
+  ip: string
+  online: boolean
+  sampledAt: string
+  ageSeconds: number
+  stale: boolean
+  endpoint?: string
+  available: boolean
+  servers: AgentProxyServer[]
+  truncated?: boolean
+}
+
+export interface EndpointHealth {
+  name: string
+  domain?: string
+  nodes: EndpointHealthNode[]
+}
+
+/** `/monitor/agents/{project}/endpoints`：按 endpoint 汇总代理节点与后端健康。 */
+export async function getProjectEndpointHealth(project: string): Promise<EndpointHealth[]> {
+  const result = await apiClient.getPlain<{ endpoints?: EndpointHealth[] }>(
+    apiPath('monitor', `/agents/${encodeURIComponent(project)}/endpoints`),
+  )
+  return result.endpoints ?? []
 }
 
 /** 读取节点的半年运行历史：一次取回 project 的原始采样，按 server 聚合由页面完成。 */

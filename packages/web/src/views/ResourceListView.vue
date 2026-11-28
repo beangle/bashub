@@ -337,8 +337,9 @@ const columns: DataGridColumn[] = orderedColumnFields()
   }))
 
 /**
- * 列头排序：对齐原 BUI 网格「带 property 的列都可排序」。
- * 缺省属性列可排序；集合（refs）与派生的链接/图标列由 schema 显式设 `sortable: false`。
+ * 列头排序第一原则：直接数据库列默认可排序，不因列样式或展示形态关闭。
+ * 关系列用 `sortKey` 指向关联字段；join/icon/数组/计算列只有确实没有排序语义时才显式
+ * `sortable: false`。新增资源时要逐列确认，不要等用户点名称没反应再补。
  */
 function isSortableField(field: FieldSchema): boolean {
   return field.sortable ?? field.type !== 'refs'
@@ -351,10 +352,21 @@ function defaultSortKey(field: FieldSchema): string | undefined {
   return label ? `${field.refKey || field.key}.${label}` : undefined
 }
 
+function sortableKeyOf(field: FieldSchema): string {
+  return field.sortKey || defaultSortKey(field) || field.key
+}
+
+/** 只接受当前资源声明过的排序列；旧页签/旧链接带来的 sort 直接忽略，避免后端报错。 */
+const sortableKeys = new Set(orderedColumnFields().filter(isSortableField).map(sortableKeyOf))
+function normalizeSort(value: string): string {
+  const key = value.startsWith('-') ? value.slice(1) : value
+  return key.length > 0 && sortableKeys.has(key) ? value : ''
+}
+
 const rows = shallowRef<ResourceRow[]>([])
 const includedIndex = shallowRef(indexIncluded([]))
 const loading = ref(false)
-const sort = ref(schema.sort || '')
+const sort = ref(normalizeSort(schema.sort || ''))
 const pagination = reactive({ current: 1, pageSize: 30, total: 0 })
 const filterValues = reactive<Record<string, unknown>>({})
 const optionsCache = reactive<Record<string, SelectOption[]>>({})
@@ -1353,8 +1365,10 @@ onMounted(async () => {
   const size = Number(route.query.size)
   pagination.current = Number.isInteger(page) && page > 0 ? page : 1
   pagination.pageSize = Number.isInteger(size) && size > 0 ? size : 30
-  if (typeof route.query.sort === 'string' && route.query.sort.length > 0)
-    sort.value = route.query.sort
+  if (typeof route.query.sort === 'string' && route.query.sort.length > 0) {
+    const requested = route.query.sort
+    sort.value = normalizeSort(requested) || normalizeSort(schema.sort || '')
+  }
   const contextProject = projectId(route.query.contextProjectId)
   if (contextProject !== '') rememberProject(contextProject)
   try {

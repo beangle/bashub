@@ -102,7 +102,7 @@ export interface ProxyApplyResult {
 /** 让代理节点的 agent 应用 bundle；返回逐 IP 结果。 */
 export async function applyProjectProxy(
   projectId: string,
-  engine: 'haproxy' | 'nginx',
+  engine: string,
   endpoint: string,
 ): Promise<ProxyApplyResult[]> {
   const document = (await apiClient.post(
@@ -115,7 +115,7 @@ export async function applyProjectProxy(
 /** 管理台按登录会话下载代理 ZIP；不需要 Project key。 */
 export async function downloadProjectProxyBundle(
   projectId: string,
-  engine: 'haproxy' | 'nginx',
+  engine: string,
   endpoint: string,
 ): Promise<void> {
   const query = new URLSearchParams({ engine })

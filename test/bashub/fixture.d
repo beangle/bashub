@@ -130,13 +130,11 @@ private Row[] engineRows() {
       "remark": Json("全量发行包"), "jsp_support": Json(true), "websocket_support": Json(true),
       "listeners": Json([Json("org.beangle.bas.listener.StartupListener")]),
       "jars": Json([Json("org.beangle:beangle-webmvc:4.6.0")]),
-      "project": Json("1002"),
     ]),
     row("3002", [
       "name": Json("undertow"), "typ": Json("undertow"), "version": Json("2.3.18"),
       "remark": Json("嵌入式单应用"), "jsp_support": Json(false), "websocket_support": Json(true),
       "listeners": Json(cast(Json[]) null), "jars": Json(cast(Json[]) null),
-      "project": Json("1002"),
     ]),
   ];
 }
@@ -200,7 +198,7 @@ private Row[] endpointRows() {
   return [
     row("9001", [
       "project": Json("1002"), "name": Json("edge-web"), "ips": Json("10.0.0.20"),
-      "domain": Json("www.openurp.net"), "engine": Json("nginx"), "force_https": Json(true),
+      "domain": Json("www.openurp.net"), "engine": Json("haproxy"), "force_https": Json(true),
       "certificate": Json("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"),
       "private_key": Json("-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"),
       "http_port": Json(80L), "https_port": Json(443L), "enable_https": Json(true),

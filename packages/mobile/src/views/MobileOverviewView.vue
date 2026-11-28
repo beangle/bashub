@@ -153,7 +153,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AgentStatus } from '@/api/agents'
+import type { AgentStatus, EndpointHealth } from '@/api/agents'
+import { getProjectEndpointHealth } from '@/api/agents'
 import {
   applyProjectProxy,
   getMicdnProject,
@@ -229,7 +230,7 @@ interface ProjectComponentRow {
   label: string
   version: string
   text: string
-  theme: 'success' | 'warning' | 'default'
+  theme: 'success' | 'warning' | 'danger' | 'default'
   action: 'micdn' | 'proxy'
 }
 
@@ -259,10 +260,11 @@ const opsMessage = ref('')
 const micdnHosts = ref<string[]>([])
 const proxyHosts = ref<string[]>([])
 const proxyEndpoint = ref('')
-const proxyEngine = ref<'haproxy' | 'nginx' | ''>('')
+const proxyEngine = ref<'haproxy' | ''>('')
 const micdnReloading = ref(false)
 const proxyApplying = ref(false)
 const proxyConfigState = ref<ProxyEndpointStatus | null>(null)
+const endpointHealth = ref<EndpointHealth[]>([])
 
 function hostList(value: unknown): string[] {
   const text = Array.isArray(value) ? value.join(',') : String(value ?? '')
@@ -275,7 +277,28 @@ function agentForHost(host: string): AgentStatus | undefined {
 
 const micdnAllOnline = computed(() => micdnHosts.value.length > 0 && micdnHosts.value.every((host) => agentForHost(host)))
 const proxyAllOnline = computed(() => proxyHosts.value.length > 0 && proxyHosts.value.every((host) => agentForHost(host)))
-const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy' || proxyEngine.value === 'nginx')
+const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy')
+const proxyBackendText = computed(() => {
+  const servers = endpointHealth.value
+    .flatMap((endpoint) => endpoint.nodes)
+    .find((node) => node.available && node.servers.length > 0)?.servers ?? []
+  if (servers.length === 0) return ''
+  const up = servers.filter((server) => server.status === 'UP').length
+  return `${up}/${servers.length} 后端 UP`
+})
+
+async function loadEndpointHealth(): Promise<void> {
+  const project = projectInfo.value?.qualifiedName
+  if (!project) {
+    endpointHealth.value = []
+    return
+  }
+  try {
+    endpointHealth.value = await getProjectEndpointHealth(project)
+  } catch {
+    endpointHealth.value = []
+  }
+}
 
 const proxyConfigPending = computed(
   () => proxyConfigState.value?.nodes.some((node) => node.state === 'pending') ?? false,
@@ -311,13 +334,14 @@ async function loadProjectOps(projectId: string | undefined): Promise<void> {
     if (endpoint) {
       proxyEndpoint.value = attributeText(endpoint.attributes.name)
       const engine = attributeText(endpoint.attributes.engine)
-      proxyEngine.value = engine === 'haproxy' || engine === 'nginx' ? engine : ''
+      proxyEngine.value = engine === 'haproxy' ? engine : ''
       proxyHosts.value = hostList(endpoint.attributes.ips)
       await loadProxyConfigState(projectId)
     }
   } else {
     errors.push('代理 endpoint 加载失败')
   }
+  await loadEndpointHealth()
   opsError.value = errors.join('；')
   opsLoading.value = false
 }
@@ -396,7 +420,7 @@ async function runProxyApply(): Promise<void> {
   try {
     const results = await applyProjectProxy(
       projectId,
-      proxyEngine.value as 'haproxy' | 'nginx',
+      proxyEngine.value,
       proxyEndpoint.value,
     )
     const failure = operationError(results)
@@ -404,6 +428,7 @@ async function runProxyApply(): Promise<void> {
     else opsMessage.value = '代理配置已应用'
     await refresh(true)
     await loadProxyConfigState(projectId)
+    await loadEndpointHealth()
   } catch (reason) {
     opsError.value = `代理应用失败：${errorText(reason)}`
   } finally {
@@ -416,13 +441,13 @@ watch(() => projectInfo.value?.id, (projectId) => {
 }, { immediate: true })
 
 const componentSummary = computed<ProjectComponentRow[]>(() => {
-  const engine = proxyEngineValid.value ? (proxyEngine.value as 'haproxy' | 'nginx') : undefined
-  const engineLabel = engine === 'haproxy' ? 'HAProxy' : engine === 'nginx' ? 'Nginx' : '代理'
+  const engine = proxyEngineValid.value ? 'haproxy' : undefined
+  const engineLabel = engine ? 'HAProxy' : '代理'
   const micdnStates = micdnHosts.value.map((host) => agentForHost(host)?.os?.micdn)
   const micdn = summarizeService(micdnStates, micdnHosts.value.length > 0, micdnAllOnline.value,
     (state) => state.state === 'active')
   const proxyStates = engine && proxyHosts.value.length > 0
-    ? proxyHosts.value.map((host) => agentForHost(host)?.os?.proxyState?.[engine])
+    ? proxyHosts.value.map((host) => agentForHost(host)?.os?.proxyState?.haproxy)
     : []
   const proxy = summarizeService(proxyStates, Boolean(engine) && proxyHosts.value.length > 0, proxyAllOnline.value,
     (state) => state.active === true)
@@ -441,8 +466,8 @@ const componentSummary = computed<ProjectComponentRow[]>(() => {
       version: engine && proxyHosts.value.length > 0
         ? firstVersion(proxyHosts.value.map((host) => agentForHost(host)?.os?.proxy?.[engine]))
         : '—',
-      text: proxy.text,
-      theme: proxy.theme,
+      text: proxyBackendText.value ? `${proxy.text} · ${proxyBackendText.value}` : proxy.text,
+      theme: proxyBackendText.value.startsWith('0/') ? 'danger' : proxy.theme,
       action: 'proxy',
     },
   ]

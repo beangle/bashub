@@ -86,7 +86,6 @@
         </header>
         <div v-if="(instance.webapps ?? []).length === 0" class="detail-empty">暂无应用</div>
         <table v-else class="detail-table">
-          <thead><tr><th>上下文</th><th>标题</th><th>GAV</th></tr></thead>
           <tbody>
             <tr v-for="app in instance.webapps" :key="app.id || app.uri">
               <td>{{ app.context || '/' }}</td>
@@ -109,7 +108,6 @@
         <div v-if="eventsLoading" class="detail-empty">正在加载启停记录…</div>
         <div v-else-if="serverEvents.length === 0" class="detail-empty">暂无手工启停记录。</div>
         <table v-else class="detail-table">
-          <thead><tr><th>时间</th><th>动作</th><th>操作人</th><th>操作人 IP</th><th>结果</th></tr></thead>
           <tbody>
             <tr v-for="event in serverEvents" :key="event.id">
               <td>{{ eventTimeText(event.at) }}</td>

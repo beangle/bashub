@@ -14,7 +14,7 @@ import bashub.project.distribution : loadProjectData;
 import bashub.project.micdnconfig : BoundComponent, MicdnConfigException, MicdnState, defaultMicdnConfig,
   loadMicdnState, maskSecret, normalizeComponentSpec,
   normalizeMicdnConfig, micdnServerBases, renderMicdnXml;
-import bashub.project.proxy : ProxyBackend, ProxyModel, ProxyServer, ProxyWebapp, renderHaproxy, renderHaproxyMap, renderHaproxyMapForEndpoint, renderNginx, renderProxy, renderProxyForEndpoint;
+import bashub.project.proxy : ProxyBackend, ProxyModel, ProxyServer, ProxyWebapp, renderHaproxy, renderHaproxyMap, renderHaproxyMapForEndpoint, renderProxy, renderProxyForEndpoint;
 import bashub.project.resolver : ProjectContext, findProject, ipHeaderAddresses, matchHostIp,
   resolveHostProject, resolveSetlineProject;
 import bashub.project.script : FeatureScript, HostScriptModel, ScriptFeature, loadHostScriptModel, orderScripts,
@@ -197,16 +197,15 @@ unittest {
   ProjectContext project;
   assert(findProject(reg, store, "openurp.prod", project));
 
-  auto nginx = renderProxyForEndpoint(store, reg, project, "edge-web");
-  assert(nginx.canFind("worker_connections 60000;"));
-  assert(nginx.canFind("upstream prod-farm{"));
-  assert(nginx.canFind("server 10.0.0.11:8080 check inter 5s;"));
-  assert(nginx.canFind("server 10.0.0.12:8081;"));
-  assert(nginx.canFind("location /bas {"));
-  assert(nginx.canFind("proxy_pass http://prod-farm;"));
-  assert(nginx.canFind("ssl_certificate /etc/nginx/certs/edge-web.pem;"));
-  assert(nginx.canFind("ssl_certificate_key /etc/nginx/certs/edge-web.key.pem;"));
-  assert(nginx.canFind("server_name  www.openurp.net;"));
+  auto web = renderProxyForEndpoint(store, reg, project, "edge-web");
+  assert(web.canFind("# HAProxy main configuration"));
+  assert(web.canFind("bind *:80"));
+  assert(web.canFind("bind *:443 ssl crt /etc/haproxy/certs/edge-web.bundle.pem"));
+  assert(web.canFind("backend prod-farm"));
+  assert(web.canFind("server app1 10.0.0.11:8080 check inter 5s"));
+  assert(web.canFind("server app2 10.0.0.12:8081"));
+  auto wmap = renderHaproxyMapForEndpoint(store, reg, project, "edge-web");
+  assert(wmap.canFind("/bas  prod-farm"));
   assertThrown!Exception(renderProxyForEndpoint(store, reg, project, "missing"));
 
   auto haproxy = renderProxyForEndpoint(store, reg, project, "edge-ip");
@@ -223,10 +222,20 @@ unittest {
   assert(haproxy.all!isASCII);
   assert(!haproxy.canFind("setline.map"));
   assert(!haproxy.canFind("setline_route"));
-  assert(!haproxy.canFind("stats"));
+  assert(haproxy.canFind("stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle"));
+  assert(!haproxy.canFind("/status"));
   assert(!haproxy.canFind("PROFILE=SYSTEM"));
-  assert(!nginx.canFind("/status"));
+  assert(!web.canFind("/status"));
   assert(haproxy.indexOf("use_backend") >= 0);
+}
+
+@("proxy rendering rejects endpoints with unsupported engines") unittest {
+  Registry reg;
+  auto store = newStore(reg);
+  ProjectContext project;
+  assert(findProject(reg, store, "openurp.prod", project));
+  assert(store.updateColumns(reg.find("endpoints"), "9001", ["engine": Json("nginx")]));
+  assertThrown!Exception(renderProxyForEndpoint(store, reg, project, "edge-web"));
 }
 
 @("proxy model handles url overrides and single/multi-server groups")
@@ -268,13 +277,13 @@ unittest {
   ProjectContext project;
   assert(findProject(reg, store, "openurp.prod", project));
 
-  auto nginx = renderProxyForEndpoint(store, reg, project, "edge-web");
-  assert(nginx.canFind("upstream prod-farm2{"));
-  assert(nginx.canFind("upstream prod-farm_app1{"));
-  assert(nginx.canFind("upstream prod-farm_app2{"));
-  assert(nginx.canFind("upstream prod-farm_app3{"));
-  assert(nginx.canFind("location /context1 {"));
-  assert(nginx.canFind("proxy_pass http://prod-farm_app3;"));
+  auto web = renderProxyForEndpoint(store, reg, project, "edge-web");
+  assert(web.canFind("backend prod-farm2"));
+  assert(web.canFind("backend prod-farm_app1"));
+  assert(web.canFind("backend prod-farm_app2"));
+  assert(web.canFind("backend prod-farm_app3"));
+  auto webmap = renderHaproxyMapForEndpoint(store, reg, project, "edge-web");
+  assert(webmap.canFind("/context1  prod-farm_app3"));
 
   assert(findProject(reg, store, "openurp.prod", project));
   auto haproxy = renderProxyForEndpoint(store, reg, project, "edge-ip");
@@ -283,9 +292,10 @@ unittest {
   assert(hmap.canFind("/bas  prod-farm"));
   assert(!haproxy.canFind("setline.map"));
   assert(!haproxy.canFind("setline_route"));
-  assert(!haproxy.canFind("stats"));
+  assert(haproxy.canFind("stats socket /run/haproxy-bas.sock mode 660 level user user bas group beangle"));
+  assert(!haproxy.canFind("/status"));
   assert(!haproxy.canFind("PROFILE=SYSTEM"));
-  assert(!nginx.canFind("/status"));
+  assert(!web.canFind("/status"));
 }
 
 @("micdn project state renders every configured section")
@@ -475,7 +485,7 @@ unittest {
 }
 
 @("generated haproxy config passes the local haproxy parser") unittest {
-  import std.file : remove, write;
+  import std.file : exists, remove, write;
   import std.process : execute;
   import std.uuid : randomUUID;
 
@@ -497,14 +507,16 @@ unittest {
   model.routeMap = mapPath;
 
   auto path = "/tmp/bashub-haproxy-check-" ~ randomUUID().toString ~ ".cfg";
+  auto sockPath = "/tmp/bashub-haproxy-check-" ~ randomUUID().toString ~ ".sock";
   scope (exit) {
-    remove(path);
-    remove(mapPath);
+    foreach (p; [path, mapPath, sockPath])
+      if (exists(p))
+        remove(p);
   }
   write(mapPath, renderHaproxyMap(model));
-  write(path, renderHaproxy(model));
+  write(path, renderHaproxy(model, sockPath, "", ""));
   auto result = execute(["haproxy", "-c", "-f", path]);
-  assert(result.status == 0, result.output ~ "\n---\n" ~ renderHaproxy(model));
+  assert(result.status == 0, result.output ~ "\n---\n" ~ renderHaproxy(model, sockPath, "", ""));
 }
 
 
@@ -520,7 +532,6 @@ unittest {
   model.webapps = [ProxyWebapp("w1", "/edu", ["/m/edu/learning"], "f1", "farm", [server])];
   model.backendByWebapp["w1"] = "farm";
   assert(renderHaproxyMap(model).canFind("/m/edu/learning  farm"));
-  assert(renderNginx(model).canFind("location /m/edu/learning {"));
 }
 
 @("micdn server emits fixed static and blob routes") unittest {
