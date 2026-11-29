@@ -153,7 +153,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AgentStatus, EndpointHealth } from '@/api/agents'
+import type { AgentStatus, EndpointHealthNode } from '@/api/agents'
 import { getProjectEndpointHealth } from '@/api/agents'
 import {
   applyProjectProxy,
@@ -264,7 +264,7 @@ const proxyEngine = ref<'haproxy' | ''>('')
 const micdnReloading = ref(false)
 const proxyApplying = ref(false)
 const proxyConfigState = ref<ProxyEndpointStatus | null>(null)
-const endpointHealth = ref<EndpointHealth[]>([])
+const endpointHealth = ref<EndpointHealthNode[]>([])
 
 function hostList(value: unknown): string[] {
   const text = Array.isArray(value) ? value.join(',') : String(value ?? '')
@@ -280,7 +280,6 @@ const proxyAllOnline = computed(() => proxyHosts.value.length > 0 && proxyHosts.
 const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy')
 const proxyBackendText = computed(() => {
   const servers = endpointHealth.value
-    .flatMap((endpoint) => endpoint.nodes)
     .find((node) => node.available && node.servers.length > 0)?.servers ?? []
   if (servers.length === 0) return ''
   const up = servers.filter((server) => server.status === 'UP').length

@@ -38,7 +38,6 @@
           <columns>
             <column name="project_id" type="bigint" nullable="false" comment="Project ID"/>
             <column name="agent_ip" type="varchar(64)" nullable="false" comment="代理节点 IP"/>
-            <column name="endpoint" type="varchar(255)" nullable="false" comment="endpoint 名"/>
             <column name="sampled_at" type="timestamp with time zone" nullable="false" comment="采样时刻"/>
             <column name="snapshot" type="jsonb" nullable="false" comment="report:health.proxy 快照"/>
           </columns>

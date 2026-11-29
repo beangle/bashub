@@ -2285,64 +2285,72 @@ class HubService {
 
     auto staleAfter = cfg.agentHealthIntervalSeconds > 0
         ? cast(long) cfg.agentHealthIntervalSeconds * 2 : 900L;
-    Json[] endpoints;
+
+    // 一个代理节点只有一个 HAProxy stats socket；同一 IP 上的多个端点共用这份
+    // 后端状态，所以按 IP 合并，避免在界面上重复展示同一份快照。
+    Json[][string] endpointsByIp;
     foreach (endpoint; dataOf(store.search(reg.find("endpoints"), projectEndpointQuery(project.id)))) {
-      Json[] nodes;
+      auto name = attributeText(endpoint, "name");
+      auto domain = attributeText(endpoint, "domain");
       foreach (part; attributeText(endpoint, "ips").split(",")) {
         auto ip = part.strip;
         if (ip.length == 0)
           continue;
-        Json node = Json.emptyObject;
-        node["ip"] = Json(ip);
-        Json snapshot;
-        long age = -1;
-        if (auto live = ip in liveByIp) {
-          node["online"] = Json(true);
-          node["sampledAt"] = (*live)["sampledAt"];
-          if ((*live)["ageSeconds"].type == Json.Type.int_)
-            age = (*live)["ageSeconds"].get!long;
-          snapshot = (*live)["snapshot"];
-        } else if (ip in onlineIps) {
-          // 节点在线但没报 proxy：说明它没有应用代理或还没到第一个采样点，
-          // 不能拿旧库里的快照冒充现状。
-          node["online"] = Json(true);
-          node["sampledAt"] = Json("");
-        } else if (auto stored = ip in storedByIp) {
-          node["online"] = Json(false);
-          node["sampledAt"] = (*stored)["sampledAt"];
-          if ((*stored)["ageSeconds"].type == Json.Type.int_)
-            age = (*stored)["ageSeconds"].get!long;
-          snapshot = (*stored)["snapshot"];
-        } else {
-          node["online"] = Json(false);
-          node["sampledAt"] = Json("");
-        }
-        node["ageSeconds"] = Json(age);
-        node["stale"] = Json(age >= 0 && age >= staleAfter);
-        bool available;
-        if (snapshot.type == Json.Type.object) {
-          if (snapshot["available"].type == Json.Type.bool_)
-            available = snapshot["available"].get!bool;
-          if (snapshot["endpoint"].type == Json.Type.string)
-            node["endpoint"] = snapshot["endpoint"];
-          if (snapshot["servers"].type == Json.Type.array)
-            node["servers"] = snapshot["servers"];
-          if (snapshot["truncated"].type == Json.Type.bool_)
-            node["truncated"] = snapshot["truncated"];
-        }
-        node["available"] = Json(available);
-        if (node["servers"].type == Json.Type.undefined)
-          node["servers"] = Json(Json[].init);
-        nodes ~= node;
+        endpointsByIp[ip] ~= Json(["name": Json(name), "domain": Json(domain)]);
       }
-      endpoints ~= Json([
-        "name": Json(attributeText(endpoint, "name")),
-        "domain": Json(attributeText(endpoint, "domain")),
-        "nodes": Json(nodes)
-      ]);
+    }
+
+    string[] ips;
+    foreach (ip, _; endpointsByIp)
+      ips ~= ip;
+    ips.sort();
+
+    Json[] nodes;
+    foreach (ip; ips) {
+      Json node = Json.emptyObject;
+      node["ip"] = Json(ip);
+      node["endpoints"] = Json(endpointsByIp[ip]);
+      Json snapshot;
+      long age = -1;
+      if (auto live = ip in liveByIp) {
+        node["online"] = Json(true);
+        node["sampledAt"] = (*live)["sampledAt"];
+        if ((*live)["ageSeconds"].type == Json.Type.int_)
+          age = (*live)["ageSeconds"].get!long;
+        snapshot = (*live)["snapshot"];
+      } else if (ip in onlineIps) {
+        // 节点在线但没报 proxy：说明它没有应用代理或还没到第一个采样点，
+        // 不能拿旧库里的快照冒充现状。
+        node["online"] = Json(true);
+        node["sampledAt"] = Json("");
+      } else if (auto stored = ip in storedByIp) {
+        node["online"] = Json(false);
+        node["sampledAt"] = (*stored)["sampledAt"];
+        if ((*stored)["ageSeconds"].type == Json.Type.int_)
+          age = (*stored)["ageSeconds"].get!long;
+        snapshot = (*stored)["snapshot"];
+      } else {
+        node["online"] = Json(false);
+        node["sampledAt"] = Json("");
+      }
+      node["ageSeconds"] = Json(age);
+      node["stale"] = Json(age >= 0 && age >= staleAfter);
+      bool available;
+      if (snapshot.type == Json.Type.object) {
+        if (snapshot["available"].type == Json.Type.bool_)
+          available = snapshot["available"].get!bool;
+        if (snapshot["servers"].type == Json.Type.array)
+          node["servers"] = snapshot["servers"];
+        if (snapshot["truncated"].type == Json.Type.bool_)
+          node["truncated"] = snapshot["truncated"];
+      }
+      node["available"] = Json(available);
+      if (node["servers"].type == Json.Type.undefined)
+        node["servers"] = Json(Json[].init);
+      nodes ~= node;
     }
     auto doc = Json.emptyObject;
-    doc["endpoints"] = Json(endpoints);
+    doc["nodes"] = Json(nodes);
     writeJsonApi(res, doc, HTTPStatus.ok);
   }
 

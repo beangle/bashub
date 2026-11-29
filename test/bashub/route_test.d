@@ -377,7 +377,7 @@ unittest {
   Envelope health;
   assert(parse(`{"type":"report:health","at":"2026-10-16T10:00:01+08:00",
       "body":{"servers":[{"id":"platform.server1","state":"running"}],
-        "proxy":{"endpoint":"edge-web","available":true,
+        "proxy":{"available":true,
           "servers":[{"backend":"app","name":"s1","addr":"10.0.0.11:8080","status":"UP",
                       "checkStatus":"L4OK","lastChangeSeconds":3600},
                      {"backend":"app","name":"s2","addr":"10.0.0.12:8080","status":"DOWN",
@@ -387,19 +387,34 @@ unittest {
   auto ex = call(router, HTTPMethod.GET,
       "http://localhost/api/bashub/monitor/agents/openurp.prod/endpoints");
   assert(ex.status == 200, ex.body);
-  auto endpoints = parseJson(ex.body)["endpoints"].get!(Json[]);
-  assert(endpoints.length == 2);
+  auto nodes = parseJson(ex.body)["nodes"].get!(Json[]);
+  assert(nodes.length == 3);
   Json target;
-  foreach (endpoint; endpoints)
-    if (endpoint["name"].get!string == "edge-web")
-      target = endpoint;
+  foreach (node; nodes)
+    if (node["ip"].get!string == "10.0.0.20")
+      target = node;
   assert(target.type == Json.Type.object);
-  auto node = target["nodes"].get!(Json[])[0];
-  assert(node["ip"].get!string == "10.0.0.20");
-  assert(node["online"].get!bool);
-  assert(node["available"].get!bool);
-  assert(!node["stale"].get!bool);
-  assert(node["servers"].get!(Json[]).length == 2);
+  assert(target["online"].get!bool);
+  assert(target["available"].get!bool);
+  assert(!target["stale"].get!bool);
+  assert(target["endpoints"].get!(Json[]).length == 1);
+  assert(target["servers"].get!(Json[]).length == 2);
+}
+
+@("agents/endpoints merges endpoints that share the same proxy ip") unittest {
+  auto reg = hubRegistry();
+  auto store = createHubStore(reg, testDao(reg));
+  assert(store.updateColumns(reg.find("endpoints"), "9002", ["ips": Json("10.0.0.20,10.0.0.30")]));
+  auto router = newRouterWith(reg, store);
+  auto ex = call(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/monitor/agents/openurp.prod/endpoints");
+  assert(ex.status == 200, ex.body);
+  Json target;
+  foreach (node; parseJson(ex.body)["nodes"].get!(Json[]))
+    if (node["ip"].get!string == "10.0.0.20")
+      target = node;
+  assert(target.type == Json.Type.object);
+  assert(target["endpoints"].get!(Json[]).length == 2);
 }
 
 @("agents/history validates and forwards the query") unittest {

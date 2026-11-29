@@ -106,7 +106,8 @@ PC/手机通过 hub 触发的 `start` / `stop` / `restart` 都会写入 `bas.mon
 代理节点在 `report:health.proxy` 里上报它所代理的每个后端 server
 （`backend/name/addr/status/checkStatus/lastChangeSeconds`），数据来自本机 HAProxy stats socket。
 hub 只保留每个 `(project, 节点 IP)` 的最新快照（`bas.mon_endpoint_health`），不存历史采样；
-节点离线时用最后一份，并标记为过期。
+节点离线时用最后一份，并标记为过期。多个端点共用同一 IP 时只显示一个节点块，列出共用端点；
+stats socket 没有域名维度，后端状态按节点区分。
 
 - `available:false`：节点没有 stats socket（例如旧 bundle 或没装好），显示「统计不可用」。
 - 连接不到 socket、但节点在线：同样按「统计不可用」处理，不能拿旧快照冒充现状。

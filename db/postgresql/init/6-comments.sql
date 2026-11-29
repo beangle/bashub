@@ -197,7 +197,6 @@ comment on column bas.mon_server_samples.servers is 'server 状态: id -> runnin
 comment on table bas.mon_server_samples is '节点运行状态采样';
 comment on column bas.mon_endpoint_health.project_id is 'Project ID';
 comment on column bas.mon_endpoint_health.agent_ip is '代理节点 IP';
-comment on column bas.mon_endpoint_health.endpoint is 'endpoint 名';
 comment on column bas.mon_endpoint_health.sampled_at is '采样时刻';
 comment on column bas.mon_endpoint_health.snapshot is 'report:health.proxy 快照';
 comment on table bas.mon_endpoint_health is '代理端点后端健康最新快照';

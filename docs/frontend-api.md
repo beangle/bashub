@@ -241,8 +241,10 @@ Freemarker 模板运行时，不属于 JSON:API。
   要显示 pid / 端口 / webapps，因此每 30 秒轮询的是完整 `/agents/status`；点节点的“刷新”会先让 agent
   重报再取一次。
 - 读端点健康：`GET /api/bashub/monitor/agents/{project}/endpoints` →
-  `{"endpoints":[{name, domain, nodes:[{ip, online, sampledAt, ageSeconds, stale, available,
-  endpoint?, servers:[{backend,name,addr,status,checkStatus,lastChangeSeconds}]}]}]}`。在线节点的
+  `{"nodes":[{ip, online, sampledAt, ageSeconds, stale, available,
+  endpoints:[{name,domain}], servers:[{backend,name,addr,status,checkStatus,lastChangeSeconds}]}]}`。
+  同一 IP 上的多个端点合并为一个 node：`endpoints` 列出全部端点；stats socket 只有一份，
+  后端状态按节点而不是按域名区分。在线节点的
   `report:health.proxy` 优先；节点离线时用 `bas.mon_endpoint_health` 的最后一份，并以 `stale` 标记；
   在线但没报 `proxy` 的节点按「统计不可用」处理，不回退旧快照。
 - 手工启停记录：`GET /api/bashub/monitor/agents/{project}/events?instance=&limit=` 返回 `{data:[{id,instance,action,operator,operatorName,operatorIp,agentIp,ok,detail,at}]}`，最新在前；`limit` 1–500，缺省 100。记录由 `POST .../service/{action}` 写入 `bas.mon_server_events`（含操作人、操作人 IP、执行节点与结果），节点离线/超时/失败也记一条。

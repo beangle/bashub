@@ -192,17 +192,20 @@
               <p v-if="endpointHealth.length === 0" class="empty-text">
                 暂无端点健康数据（节点未上报，或当前不在采样窗口内）。
               </p>
-              <div v-for="endpoint in endpointHealth" :key="endpoint.name" class="endpoint-health">
+              <div v-for="node in endpointHealth" :key="node.ip" class="endpoint-health">
                 <div class="endpoint-health__title">
-                  <strong>{{ endpoint.name }}</strong>
-                  <span>{{ endpoint.domain || '—' }}</span>
+                  <strong>{{ node.ip }}</strong>
+                  <span>{{ endpointNames(node) }}</span>
                 </div>
-                <div v-for="node in endpoint.nodes" :key="node.ip" class="endpoint-health__node">
+                <div class="endpoint-health__node">
                   <div class="endpoint-health__meta">
-                    <span>{{ node.ip }} · {{ node.online ? '在线' : '离线' }}</span>
+                    <span>{{ node.online ? '在线' : '离线' }}</span>
                     <span>{{ endpointNodeAge(node) }}</span>
                     <t-tag :theme="endpointNodeTheme(node)" variant="light">{{ endpointNodeLabel(node) }}</t-tag>
                   </div>
+                  <p v-if="node.endpoints.length > 1" class="empty-text">
+                    多个端点共用该代理节点；后端状态按节点统计。
+                  </p>
                   <p v-if="!node.available" class="empty-text">
                     统计不可用：节点没有提供 HAProxy stats socket。
                   </p>
@@ -614,7 +617,7 @@ import {
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { computed, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getProjectEndpointHealth, listAgents, type AgentInstance, type AgentProxyServer, type AgentStatus, type EndpointHealth, type EndpointHealthNode } from '@/api/agents'
+import { getProjectEndpointHealth, listAgents, type AgentInstance, type AgentProxyServer, type AgentStatus, type EndpointHealthNode } from '@/api/agents'
 import {
   getMicdnProject,
   reloadMicdnProject,
@@ -696,7 +699,7 @@ const proxyMap = ref('')
 const bundleDownloading = ref(false)
 const proxyApplying = ref(false)
 const proxyStates = ref<ProxyEndpointStatus[]>([])
-const endpointHealth = ref<EndpointHealth[]>([])
+const endpointHealth = ref<EndpointHealthNode[]>([])
 const micdnReloading = ref(false)
 const serverConfig = ref('')
 const micdn = ref<MicdnProjectDocument>()
@@ -1155,6 +1158,12 @@ async function loadEndpointHealth() {
 
 function endpointUpCount(node: EndpointHealthNode): number {
   return node.servers.filter((server) => server.status === 'UP').length
+}
+
+function endpointNames(node: EndpointHealthNode): string {
+  return node.endpoints
+    .map((endpoint) => (endpoint.domain ? `${endpoint.name} (${endpoint.domain})` : endpoint.name))
+    .join(' / ') || '未登记端点'
 }
 
 function endpointNodeLabel(node: EndpointHealthNode): string {

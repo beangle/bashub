@@ -247,31 +247,32 @@ export async function listAgents(): Promise<AgentStatus[]> {
   return result.agents ?? []
 }
 
-/** 一个代理端点节点的健康：在线时来自 agent，离线时来自最后一次入库的快照。 */
+/** 同一代理节点 IP 上的一个端点。 */
+export interface EndpointRef {
+  name: string
+  domain?: string
+}
+
+/** 一个代理节点 IP 的健康：在线时来自 agent，离线时来自最后一次入库的快照。 */
 export interface EndpointHealthNode {
   ip: string
   online: boolean
   sampledAt: string
   ageSeconds: number
   stale: boolean
-  endpoint?: string
+  /** 该 IP 上登记的所有端点；多个端点共用同一份 HAProxy 状态。 */
+  endpoints: EndpointRef[]
   available: boolean
   servers: AgentProxyServer[]
   truncated?: boolean
 }
 
-export interface EndpointHealth {
-  name: string
-  domain?: string
-  nodes: EndpointHealthNode[]
-}
-
-/** `/monitor/agents/{project}/endpoints`：按 endpoint 汇总代理节点与后端健康。 */
-export async function getProjectEndpointHealth(project: string): Promise<EndpointHealth[]> {
-  const result = await apiClient.getPlain<{ endpoints?: EndpointHealth[] }>(
+/** `/monitor/agents/{project}/endpoints`：按代理节点 IP 合并端点与后端健康。 */
+export async function getProjectEndpointHealth(project: string): Promise<EndpointHealthNode[]> {
+  const result = await apiClient.getPlain<{ nodes?: EndpointHealthNode[] }>(
     apiPath('monitor', `/agents/${encodeURIComponent(project)}/endpoints`),
   )
-  return result.endpoints ?? []
+  return result.nodes ?? []
 }
 
 /** 读取节点的半年运行历史：一次取回 project 的原始采样，按 server 聚合由页面完成。 */

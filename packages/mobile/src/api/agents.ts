@@ -175,22 +175,21 @@ export interface AgentProxyHealth {
   truncated?: boolean
 }
 
+export interface EndpointRef {
+  name: string
+  domain?: string
+}
+
 export interface EndpointHealthNode {
   ip: string
   online: boolean
   sampledAt: string
   ageSeconds: number
   stale: boolean
-  endpoint?: string
+  endpoints: EndpointRef[]
   available: boolean
   servers: AgentProxyServer[]
   truncated?: boolean
-}
-
-export interface EndpointHealth {
-  name: string
-  domain?: string
-  nodes: EndpointHealthNode[]
 }
 
 /** `GET /api/bashub/monitor/agents/summary`：在线列表轮询用的轻量摘要。 */
@@ -265,11 +264,11 @@ export async function listAgents(): Promise<AgentStatus[]> {
 }
 
 /** 代理端点健康：在线节点优先，离线节点用最后一份入库快照。 */
-export async function getProjectEndpointHealth(project: string): Promise<EndpointHealth[]> {
-  const result = await apiClient.getPlain<{ endpoints?: EndpointHealth[] }>(
+export async function getProjectEndpointHealth(project: string): Promise<EndpointHealthNode[]> {
+  const result = await apiClient.getPlain<{ nodes?: EndpointHealthNode[] }>(
     apiPath('monitor', `/agents/${encodeURIComponent(project)}/endpoints`),
   )
-  return result.endpoints ?? []
+  return result.nodes ?? []
 }
 
 /** 在线列表轻量摘要：不带 OS 与 webapps，适合手机端项目列表与 30 秒轮询。 */

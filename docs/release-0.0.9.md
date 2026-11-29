@@ -78,9 +78,11 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - 代理 bundle 的 HAProxy 配置增加只读 `stats socket /run/haproxy-bas.sock`；basagent 在
   `report:health.proxy` 中上报每个后端 server 的 `status` / `checkStatus` / `lastChangeSeconds`。
 - 新增 `bas.mon_endpoint_health`（迁移 `20261128-04-endpoint-health.sql`），每个
-  `(project, 节点 IP)` 只保留最新快照；节点离线时显示最后已知并标记过期。
+  `(project, 节点 IP)` 只保留最新快照；节点离线时显示最后已知并标记过期。早期草稿若已建出
+  `endpoint` 列，再执行 `20261128-05-drop-endpoint-column.sql` 清理。
 - 新增 `GET /api/bashub/monitor/agents/{project}/endpoints`；PC 项目详情 Proxy 页增加
-  「端点运行状态」，PC/手机端节点摘要显示 `x/y 后端 UP`。
+  「端点运行状态」，PC/手机端节点摘要显示 `x/y 后端 UP`。同一 IP 上的多个端点合并为一个
+  节点块。
 
 ### Micdn 配置与运维
 

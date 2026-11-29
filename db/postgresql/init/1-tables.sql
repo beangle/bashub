@@ -24,4 +24,4 @@ create table bas.ems_menus (id integer not null, app_id integer not null, en_nam
 create table bas.ems_menus_resources (menu_id integer not null, resource_id integer not null);
 create table bas.ems_resources (id integer not null, actions varchar(255), app_id integer not null, enabled boolean default false not null, name varchar(255) not null, remark varchar(255), "scope" integer not null, title varchar(255) not null);
 create table bas.mon_server_samples (id bigint not null, project_id bigint not null, sampled_at timestamp with time zone not null, servers jsonb not null);
-create table bas.mon_endpoint_health (project_id bigint not null, agent_ip varchar(64) not null, endpoint varchar(255) not null, sampled_at timestamp with time zone not null, snapshot jsonb not null);
+create table bas.mon_endpoint_health (project_id bigint not null, agent_ip varchar(64) not null, sampled_at timestamp with time zone not null, snapshot jsonb not null);

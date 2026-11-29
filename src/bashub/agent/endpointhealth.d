@@ -26,7 +26,7 @@ interface EndpointHealthStore {
   /// 写入一个代理节点的最新快照；同一 `(project, agent_ip)` 覆盖。
   void record(string projectId, string agentIp, Json snapshot);
 
-  /// 读取该 project 的最新快照；返回 `[{ip, endpoint, sampledAt, ageSeconds, snapshot}]`。
+  /// 读取该 project 的最新快照；返回 `[{ip, sampledAt, ageSeconds, snapshot}]`。
   Json latest(string projectId);
 }
 
@@ -52,16 +52,12 @@ final class PostgresEndpointHealthStore : EndpointHealthStore {
     } catch (ConvException) {
       return;
     }
-    auto endpoint = snapshot["endpoint"].type == Json.Type.string
-        ? snapshot["endpoint"].get!string.strip : "";
-    if (endpoint.length == 0 || endpoint.length > 255)
-      return;
     try {
-      exec(db, "insert into bas.mon_endpoint_health (project_id, agent_ip, endpoint, sampled_at, snapshot) "
-          ~ "values ($1, $2, $3, now(), $4::jsonb) "
+      exec(db, "insert into bas.mon_endpoint_health (project_id, agent_ip, sampled_at, snapshot) "
+          ~ "values ($1, $2, now(), $3::jsonb) "
           ~ "on conflict (project_id, agent_ip) do update set "
-          ~ "endpoint = excluded.endpoint, sampled_at = excluded.sampled_at, snapshot = excluded.snapshot",
-          [pid, ip, endpoint, snapshot.toString]);
+          ~ "sampled_at = excluded.sampled_at, snapshot = excluded.snapshot",
+          [pid, ip, snapshot.toString]);
     } catch (Exception e) {
       logWarn("endpoint health record failed: %s", e.msg);
     }
@@ -77,7 +73,7 @@ final class PostgresEndpointHealthStore : EndpointHealthStore {
     } catch (ConvException) {
       return Json(items);
     }
-    auto sql = "select agent_ip, endpoint, "
+    auto sql = "select agent_ip, "
         ~ "to_char(sampled_at, 'YYYY-MM-DD\"T\"HH24:MI:SSTZH:TZM') as sampled_at, "
         ~ "extract(epoch from (now() - sampled_at))::bigint as age_seconds, "
         ~ "snapshot::text as snapshot "
@@ -86,7 +82,6 @@ final class PostgresEndpointHealthStore : EndpointHealthStore {
       foreach (row; exec(db, sql, [pid])) {
         auto item = Json.emptyObject;
         item["ip"] = Json(row["agent_ip"].toString.strip);
-        item["endpoint"] = Json(row["endpoint"].toString.strip);
         item["sampledAt"] = Json(row["sampled_at"].toString.strip);
         long age = 0;
         try
