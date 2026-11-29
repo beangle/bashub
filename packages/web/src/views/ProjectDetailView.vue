@@ -208,9 +208,6 @@
                     <span>{{ endpointNodeAge(node) }}</span>
                     <t-tag :theme="endpointNodeTheme(node)" variant="light">{{ endpointNodeLabel(node) }}</t-tag>
                   </div>
-                  <p v-if="node.endpoints.length > 1" class="empty-text">
-                    多个端点共用该代理节点；后端状态按节点统计。
-                  </p>
                   <p v-if="!node.available" class="empty-text">
                     统计不可用：节点没有提供 HAProxy stats socket。
                   </p>
