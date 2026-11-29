@@ -71,12 +71,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChartIcon, RocketIcon, SystemComponentsIcon, UserIcon } from 'tdesign-icons-vue-next'
+import { bindPortalUiSync } from '@beangle/ems-app'
 import { canInstall, installApp, isStandalone } from '@/pwa'
 import { auth } from '@/auth'
 import { useProjectCatalog } from '@/composables/useProjectCatalog'
+import { useThemeMode } from '@/composables/useThemeMode'
 import { initials } from '@/monitor-model'
 
 const { currentUser, handleLogin } = auth.useAuth()
@@ -134,7 +136,14 @@ function projectAreaPath(area: 'monitor' | 'deploy'): string {
   return area === 'deploy' ? `/deploy/projects/${name}` : `/projects/${name}`
 }
 
+const { themeMode, applyThemeMode } = useThemeMode()
+let unbindPortalUi: (() => void) | undefined
+
 onMounted(() => {
+  applyThemeMode(themeMode.value)
+  unbindPortalUi = bindPortalUiSync({ onThemeMode: applyThemeMode })
   void catalog.load()
 })
+
+onBeforeUnmount(() => unbindPortalUi?.())
 </script>

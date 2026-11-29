@@ -35,6 +35,16 @@
 
     <section class="mobile-card">
       <header class="mobile-card__head">
+        <h3 class="mobile-card__title">外观</h3>
+      </header>
+      <label class="mobile-theme-row">
+        <span>深色模式</span>
+        <t-switch v-model="darkMode" />
+      </label>
+    </section>
+
+    <section class="mobile-card">
+      <header class="mobile-card__head">
         <h3 class="mobile-card__title">PC 控制台</h3>
       </header>
       <a class="mobile-link-button" :href="pcOverviewPath">打开 PC 项目总览</a>
@@ -43,11 +53,18 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { auth } from '@/auth'
 import { initials } from '@/monitor-model'
 import { canInstall, installApp, isStandalone } from '@/pwa'
+import { useThemeMode } from '@/composables/useThemeMode'
 
 const { currentUser, handleLogin, handleLogout } = auth.useAuth()
+const { themeMode, applyThemeMode } = useThemeMode()
+const darkMode = computed({
+  get: () => themeMode.value === 'dark',
+  set: (value: boolean) => applyThemeMode(value ? 'dark' : 'light'),
+})
 
 /** PC 控制台的部署前缀；手机端是独立 SPA，跨应用跳转必须用普通链接。 */
 const pcBase = (import.meta.env.VITE_PC_BASE || '/bashub/').replace(/\/+$/, '')

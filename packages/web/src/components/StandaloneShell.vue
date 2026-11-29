@@ -45,6 +45,7 @@ import {
   detectPortalThemeMode,
   normalizePortalLocale,
   portalFontSizeToCss,
+  UI_STORAGE_KEYS,
   type PortalLocale,
   type PortalThemeMode,
 } from '@beangle/ems-app'
@@ -188,6 +189,12 @@ function applyLocale(value: string) {
 function applyThemeMode(value: PortalThemeMode) {
   themeMode.value = value
   document.documentElement.setAttribute('theme-mode', value)
+  document.documentElement.style.colorScheme = value
+  try {
+    localStorage.setItem(UI_STORAGE_KEYS.themeMode, value)
+  } catch {
+    // 无存储权限时仍应用当前会话的主题。
+  }
 }
 
 let unbindPortalUi: (() => void) | undefined

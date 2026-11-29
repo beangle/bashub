@@ -18,6 +18,12 @@
   --bui-query-title-color: var(--td-text-color-secondary);
   --bui-query-label-color: var(--td-text-color-secondary);
   --bui-drawer-form-label-color: var(--td-text-color-secondary);
+  /* 共享样式里的白底/浅色链接在深色下没有 dark 块，这里统一落到 TDesign 令牌。 */
+  --bui-surface-bg: var(--td-bg-color-container);
+  --bui-tabs-bg: var(--td-bg-color-container);
+  --bui-muted-color: var(--td-text-color-secondary);
+  --bui-disabled-color: var(--td-text-color-placeholder);
+  --bui-link-color: var(--td-brand-color);
 }
 
 .page-head {

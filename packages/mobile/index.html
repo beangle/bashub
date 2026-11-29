@@ -11,6 +11,20 @@
     <meta name="apple-mobile-web-app-title" content="BAS 监控" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
+      // 在首屏渲染前应用主题，避免深色用户看到一闪而过的浅色页面。
+      ;(function () {
+        try {
+          var value = localStorage.getItem('beangle.ui.theme-mode') || ''
+          var dark = value === 'dark' || value === 'night'
+          var light = value === 'light' || value === 'day' || value === 'default'
+          if (!dark && !light) return
+          var mode = dark ? 'dark' : 'light'
+          document.documentElement.setAttribute('theme-mode', mode)
+          document.documentElement.style.colorScheme = mode
+        } catch (error) {}
+      })()
+    </script>
+    <script>
       // 尽早接住 beforeinstallprompt：浏览器可能在应用脚本执行前就触发安装提示。
       window.__bashubInstallPrompt = null
       window.addEventListener('beforeinstallprompt', function (event) {
