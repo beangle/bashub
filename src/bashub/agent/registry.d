@@ -585,6 +585,8 @@ final class AgentRegistry {
   private MonoTime[string] lastSupersedeAt;
   /// `project@ip` → 上次重连告警的时刻，用于限流。
   private MonoTime[string] lastSupersedeWarnAt;
+  /// `project` → 上次主动请求 health 采样的时刻，避免页面轮询打爆节点。
+  private MonoTime[string] lastHealthRequestAt;
   /// `project\0group` → master 租约（旧协议保留）。
   private GroupMaster[string] groupMasters;
   /// `project\0group` → 当前连接尝试的互斥量。
@@ -997,6 +999,51 @@ final class AgentRegistry {
     if (!session.supportsPrimitive("report:now"))
       return false;
     return session.offer(channel.reportNow(session.agent));
+  }
+
+  /// 请在线节点立即报一次 health；`ip` 为空时发给该 project 的全部节点。
+  /// 按 project 限流 10 秒，返回实际投递的节点数。
+  int requestHealth(string project, string ip = "") {
+    auto now = MonoTime.currTime;
+    if (auto last = project in lastHealthRequestAt)
+      if ((now - *last).total!"seconds" < 10)
+        return 0;
+
+    AgentSession[] targets;
+    if (ip.length) {
+      if (auto session = find(project, ip))
+        targets ~= session;
+    } else {
+      targets = sessionsOf(project);
+    }
+
+    int sent;
+    foreach (session; targets)
+      if (session.supportsPrimitive("report:health") && session.offer(channel.reportHealth(session.agent)))
+        sent++;
+    if (sent > 0)
+      lastHealthRequestAt[project] = now;
+    return sent;
+  }
+
+  /// 所有在线 project 各请求一次 health 采样；按 project 限流。
+  int requestHealthAll() {
+    auto now = MonoTime.currTime;
+    int sent;
+    foreach (projectName, byIp; sessions) {
+      if (auto last = projectName in lastHealthRequestAt)
+        if ((now - *last).total!"seconds" < 10)
+          continue;
+      int projectSent;
+      foreach (_, session; byIp)
+        if (session.supportsPrimitive("report:health") && session.offer(channel.reportHealth(session.agent)))
+          projectSent++;
+      if (projectSent > 0) {
+        lastHealthRequestAt[projectName] = now;
+        sent += projectSent;
+      }
+    }
+    return sent;
   }
 
   /// 下发 `log:read` 并等待 agent 的 `result`。

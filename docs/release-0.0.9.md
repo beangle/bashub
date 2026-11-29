@@ -83,6 +83,8 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - 新增 `GET /api/bashub/monitor/agents/{project}/endpoints`；PC 项目详情 Proxy 页增加
   「端点运行状态」，PC/手机端节点摘要显示 `x/y 后端 UP`。同一 IP 上的多个端点合并为一个
   节点块。
+- 新增 `POST /api/bashub/monitor/agents/{project}/health` 和 `POST .../agents/health`，让页面进入
+  项目总览或点端点卡片「请求上报」时立即采样一次；服务端按 project 限流 10 秒，不再干等 5 分钟周期。
 
 ### Micdn 配置与运维
 

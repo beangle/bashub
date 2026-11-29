@@ -2423,6 +2423,38 @@ class HubService {
     agents.refreshConfigAll();
   }
 
+  /// `POST /api/bashub/monitor/agents/{project}/health`：请该 project 的在线节点立即采样。
+  ///
+  /// 只负责下发 `report:health`；真正的快照随后由 `report:health` 通知到达。返回 202。
+  void agentHealth(HTTPServerRequest req, HTTPServerResponse res) {
+    if (!requireAuth(req, res, opts))
+      return;
+
+    auto project = req.params.get("project", "");
+    if (agents.sessionsOf(project).length == 0) {
+      writeJsonApi(res, errorDocument(404, "节点不在线", "no online agent to sample: " ~ project),
+          HTTPStatus.notFound);
+      return;
+    }
+    auto count = agents.requestHealth(project);
+    auto doc = Json.emptyObject;
+    doc["requested"] = Json(count);
+    if (count == 0)
+      doc["throttled"] = Json(true);
+    writeJsonApi(res, doc, HTTPStatus.accepted);
+  }
+
+  /// `POST /api/bashub/monitor/agents/health`：请所有在线 project 各采样一次。
+  void agentHealthAll(HTTPServerRequest req, HTTPServerResponse res) {
+    if (!requireAuth(req, res, opts))
+      return;
+
+    auto count = agents.requestHealthAll();
+    auto doc = Json.emptyObject;
+    doc["requested"] = Json(count);
+    writeJsonApi(res, doc, HTTPStatus.accepted);
+  }
+
   /// `POST /api/bashub/monitor/agents/{project}/report`：要求在线 agent 立即刷新配置并上报。
   ///
   /// `report:now` 没有 body 回执，真正的 `report:os` / `report:bas` 会随后到达并覆盖快照；
@@ -3685,6 +3717,8 @@ HTTPServerRequestHandler buildHubRouter(HubConfig cfg, Registry reg, Store store
   router.get(api.monitor ~ "/agents/:project/log/follow", &hub.agentLogFollow);
   router.get(api.monitor ~ "/agents/:project/log", &hub.agentLog);
   router.post(api.monitor ~ "/agents/:project/service/:action", &hub.agentService);
+  router.post(api.monitor ~ "/agents/health", &hub.agentHealthAll);
+  router.post(api.monitor ~ "/agents/:project/health", &hub.agentHealth);
   router.post(api.monitor ~ "/agents/:project/report", &hub.agentReportNow);
   router.get(api.monitor ~ "/agents/:project/channel", &hub.projectAgents);
 

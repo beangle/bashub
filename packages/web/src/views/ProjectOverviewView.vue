@@ -8,7 +8,7 @@
       <div class="page-actions">
         <span v-if="updatedAt" class="updated-at">更新于 {{ updatedAt }}</span>
         <span class="updated-at">{{ loading ? '刷新中…' : `${secondsLeft}s 后自动刷新` }}</span>
-        <t-button variant="outline" :loading="loading" @click="reload">刷新</t-button>
+        <t-button variant="outline" :loading="loading" @click="refreshOnOpen">刷新</t-button>
       </div>
     </div>
 
@@ -113,7 +113,7 @@
 
     <div class="health-notes">
       <strong>指标说明</strong>
-      <p>数据来自 Agent 最近一次上报，页面每 30 秒刷新。磁盘使用率 ≥80% 为警告、≥90% 为严重；内存使用率 ≥90% 为警告；实例未启动为警告、实例异常为严重；证书 30 天内到期为警告、已过期为严重；无在线节点为警告。</p>
+      <p>数据来自 Agent 最近一次上报，页面每 30 秒刷新；打开页面时会请求在线节点补一次采样。磁盘使用率 ≥80% 为警告、≥90% 为严重；内存使用率 ≥90% 为警告；实例未启动为警告、实例异常为严重；证书 30 天内到期为警告、已过期为严重；无在线节点为警告。</p>
     </div>
   </section>
 </template>
@@ -127,7 +127,7 @@ import {
   relationshipTargets,
   type ResourceRow,
 } from '@/api/resource'
-import { listAgents, type AgentStatus } from '@/api/agents'
+import { listAgents, requestAgentHealth, type AgentStatus } from '@/api/agents'
 
 type HealthLevel = 'ok' | 'warning' | 'critical'
 
@@ -287,6 +287,16 @@ function buildProject(project: ResourceRow, agents: AgentStatus[], endpoints: Re
   }
 }
 
+async function refreshOnOpen() {
+  try {
+    await requestAgentHealth()
+  } catch {
+    // 没有在线节点时仍然展示缓存数据。
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  await reload()
+}
+
 async function reload() {
   if (loading.value) return
   loading.value = true
@@ -325,7 +335,7 @@ async function reload() {
 }
 
 onMounted(() => {
-  void reload()
+  void refreshOnOpen()
   refreshTimer = setInterval(() => {
     if (loading.value) return
     secondsLeft.value -= 1

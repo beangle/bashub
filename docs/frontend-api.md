@@ -267,6 +267,9 @@ Freemarker 模板运行时，不属于 JSON:API。
   （`ip` 取自 `/agents/status`）；只有一台时可以省略；多台且省略返回 409，附带可选地址列表。
 - 立即刷新：`POST /api/bashub/monitor/agents/{project}/report[?agent=<ip>]` → 202 表示 `report:now`
   已入队；节点离线 404，agent 未申报该能力 409。随后到达的 `report:os` / `report:bas` 会覆盖现状。
+- 立即采样：`POST /api/bashub/monitor/agents/{project}/health` → 202 `{requested:n}`，hub 向该 project
+  的在线节点下发 `report:health`；没有可采样节点时 404。`POST /api/bashub/monitor/agents/health` 对
+  所有在线 project 各采样一次。服务端按 project 限流 10 秒，避免页面轮询打爆节点；快照随后才到达。
 - 读日志：`GET /api/bashub/monitor/agents/{project}/log?instance={farm.server}&from={from}&to={to}&tail={n}[&agent=<ip>]`。
   `instance` 必填且只能是一层普通目录名；`from` / `to` 可省略，省略时交给 agent 取默认窗口；
   `tail` 只在 `from` / `to` 都省略时生效，取最后 N 行。

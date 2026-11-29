@@ -300,6 +300,12 @@ export async function requestAgentReport(project: string, agent?: string): Promi
   )
 }
 
+/** 请求在线节点立即采样；project 省略时所有在线 project 各一次，服务端按 project 限流。 */
+export async function requestAgentHealth(project?: string): Promise<void> {
+  const path = project ? `/agents/${encodeURIComponent(project)}/health` : '/agents/health'
+  await apiClient.post(apiPath('monitor', path), {})
+}
+
 /** 让节点启停一个实例；接口等到 agent 执行完才返回最终状态。 */
 export async function serviceAgentInstance(
   project: string,

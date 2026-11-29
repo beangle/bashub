@@ -119,6 +119,11 @@ stats socket 没有域名维度，后端状态按节点区分。
 手机端项目概览的代理组件摘要同样显示。数据接口是
 `GET /api/bashub/monitor/agents/{project}/endpoints`。
 
+进入项目总览、或在端点卡片点「请求节点上报」时，页面会调用 `POST /api/bashub/monitor/agents/health`
+（全部）或 `POST .../agents/{project}/health`（单个 project），让在线节点立即补一次 `report:health`；
+服务端按 project 限流 10 秒，页面随后再拉取快照。这样重启或刚打开页面时不必干等 5 分钟周期；
+显式请求不受 07:00–22:00 采样窗口限制，只补一次当前快照。
+
 边界：不计算速率、不做历史趋势；要看“什么时候掉过”，后续用状态切换事件表，不存全量采样。
 
 ## 9. 相关文档

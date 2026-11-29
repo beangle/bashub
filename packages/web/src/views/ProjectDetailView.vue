@@ -186,7 +186,15 @@
                   <p>代理节点上报的后端健康；单台后端故障不升级为端点故障。</p>
                 </div>
                 <div class="detail-card__actions">
-                  <t-button size="small" variant="outline" @click="loadEndpointHealth">刷新</t-button>
+                  <t-button
+                    size="small"
+                    variant="outline"
+                    :loading="endpointRefreshing"
+                    title="让在线节点立即上报一次 HAProxy 状态"
+                    @click="refreshEndpointHealth"
+                  >
+                    请求节点上报
+                  </t-button>
                 </div>
               </header>
               <p v-if="endpointHealth.length === 0" class="empty-text">
@@ -617,7 +625,7 @@ import {
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { computed, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getProjectEndpointHealth, listAgents, type AgentInstance, type AgentProxyServer, type AgentStatus, type EndpointHealthNode } from '@/api/agents'
+import { getProjectEndpointHealth, listAgents, requestAgentHealth, type AgentInstance, type AgentProxyServer, type AgentStatus, type EndpointHealthNode } from '@/api/agents'
 import {
   getMicdnProject,
   reloadMicdnProject,
@@ -700,6 +708,7 @@ const bundleDownloading = ref(false)
 const proxyApplying = ref(false)
 const proxyStates = ref<ProxyEndpointStatus[]>([])
 const endpointHealth = ref<EndpointHealthNode[]>([])
+const endpointRefreshing = ref(false)
 const micdnReloading = ref(false)
 const serverConfig = ref('')
 const micdn = ref<MicdnProjectDocument>()
@@ -1153,6 +1162,23 @@ async function loadEndpointHealth() {
   } catch (reason) {
     endpointHealth.value = []
     warning('endpointHealth', '端点健康', reason)
+  }
+}
+
+async function refreshEndpointHealth() {
+  if (!projectName.value || endpointRefreshing.value) return
+  endpointRefreshing.value = true
+  try {
+    await requestAgentHealth(projectName.value)
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      await loadEndpointHealth()
+      if (endpointHealth.value.some((node) => node.sampledAt)) break
+    }
+  } catch (reason) {
+    warning('endpointHealth', '端点健康', reason)
+  } finally {
+    endpointRefreshing.value = false
   }
 }
 

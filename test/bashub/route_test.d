@@ -417,6 +417,35 @@ unittest {
   assert(target["endpoints"].get!(Json[]).length == 2);
 }
 
+@("agents/health requests an immediate sample from online agents") unittest {
+  auto agents = new AgentRegistry;
+  auto session = agents.attach("openurp.prod", "1002", "10.0.0.20");
+  Envelope hello;
+  assert(parse(`{"type":"hello","at":"2026-11-29T18:00:00+08:00",
+      "body":{"host":"app1","supports":["hello","report:health"]}}`, hello));
+  session.accept(hello);
+  auto router = newRouter(false, agents);
+  auto ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/monitor/agents/openurp.prod/health");
+  assert(ex.status == 202, ex.body);
+}
+
+@("agents/health samples all online projects and reports offline projects") unittest {
+  auto agents = new AgentRegistry;
+  auto session = agents.attach("openurp.prod", "1002", "10.0.0.20");
+  Envelope hello;
+  assert(parse(`{"type":"hello","at":"2026-11-29T18:00:00+08:00",
+      "body":{"host":"app1","supports":["hello","report:health"]}}`, hello));
+  session.accept(hello);
+  auto router = newRouter(false, agents);
+  auto ex = call(router, HTTPMethod.POST, "http://localhost/api/bashub/monitor/agents/health");
+  assert(ex.status == 202, ex.body);
+
+  ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/monitor/agents/other.prod/health");
+  assert(ex.status == 404, ex.body);
+}
+
 @("agents/history validates and forwards the query") unittest {
   auto history = new FakeAgentHistory();
   auto router = newRouter(false, new AgentRegistry(history));
