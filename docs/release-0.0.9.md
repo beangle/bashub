@@ -47,6 +47,9 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 ### 代理配置
 
 - HAProxy 主配置内联 backend 和 `use_backend`，不再依赖 setline map/fragment。
+- 默认启用 gzip 压缩：`compression algo gzip`，类型覆盖 HTML/CSS/文本/XML/JSON/JavaScript/SVG/RSS/JSON:API；只列常见类型，Atom、LD+JSON、WASM 等低频类型不配。
+- HTTPS 的 `bind *:443 ssl crt ...` 统一追加 `alpn h2,http/1.1`；endpoint 的 `sslProtocols`
+  里即使写了 `alpn` 也会被移除并由生成器统一设置，避免重复。
 - HAProxy 路由使用 `map_beg`；map 条目按路径字典倒排，仅用于人工检查，匹配仍由
   HAProxy 选择最长前缀。
 - 不再生成 HAProxy `/status` 页面；避免默认暴露状态和硬编码凭据。

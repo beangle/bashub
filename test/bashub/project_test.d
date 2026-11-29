@@ -201,6 +201,9 @@ unittest {
   assert(web.canFind("# HAProxy main configuration"));
   assert(web.canFind("bind *:80"));
   assert(web.canFind("bind *:443 ssl crt /etc/haproxy/certs/edge-web.bundle.pem"));
+  assert(web.canFind("alpn h2,http/1.1"));
+  assert(web.canFind("compression algo gzip"));
+  assert(web.canFind("compression type text/html text/css text/plain text/xml application/xml application/json application/javascript text/javascript application/rss+xml application/vnd.api+json image/svg+xml"));
   assert(web.canFind("backend prod-farm"));
   assert(web.canFind("server app1 10.0.0.11:8080 check inter 5s"));
   assert(web.canFind("server app2 10.0.0.12:8081"));

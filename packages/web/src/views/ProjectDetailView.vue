@@ -174,9 +174,6 @@
               <p v-if="proxyHosts.length > 0 && !proxyAllOnline" class="load-error">
                 代理节点未全部在线，无法应用配置。
               </p>
-              <div class="detail-note">
-                下载到服务器的代理 ZIP 按该 Project 下的群集、服务、主机与 Micdn 路径生成；修改 Project 后重新生成。
-              </div>
             </article>
 
             <article v-if="proxyEngineValid" class="detail-card">

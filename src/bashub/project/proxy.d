@@ -567,6 +567,8 @@ string renderHaproxy(ProxyModel model, string statsSocket = "/run/haproxy-bas.so
   line(out_, "    option                  httplog");
   line(out_, "    option                  dontlognull");
   line(out_, "    option http-server-close");
+  line(out_, "    compression algo gzip");
+  line(out_, "    compression type text/html text/css text/plain text/xml application/xml application/json application/javascript text/javascript application/rss+xml application/vnd.api+json image/svg+xml");
   line(out_, "    option forwardfor       except 127.0.0.0/8");
   line(out_, "    option                  redispatch");
   line(out_, "    retries                 3");
@@ -588,8 +590,11 @@ string renderHaproxy(ProxyModel model, string statsSocket = "/run/haproxy-bas.so
     auto bind = "    bind *:" ~ httpsPort.to!string ~ " ssl crt " ~ bundle;
     if (sslCiphers.length > 0)
       bind ~= " ciphers " ~ sslCiphers;
-    if (sslProtocols.length > 0)
-      bind ~= " " ~ sslProtocols;
+    auto protocols = stripAlpn(sslProtocols);
+    if (protocols.length > 0)
+      bind ~= " " ~ protocols;
+    // ALPN 由生成器统一负责；endpoint 的 sslProtocols 里即使写了 alpn，也以这里为准。
+    bind ~= " alpn h2,http/1.1";
     line(out_, bind);
     line(out_, "    http-request set-header X-Forwarded-Proto https if { ssl_fc }");
     line(out_, "    http-request set-header X-Forwarded-Port %[dst_port] if { ssl_fc }");
@@ -638,6 +643,24 @@ string renderHaproxy(ProxyModel model, string statsSocket = "/run/haproxy-bas.so
     }
   }
   return out_.data;
+}
+
+/// 从 TLS 选项里去掉 `alpn ...`，ALPN 由生成器统一追加，避免重复。
+private string stripAlpn(string options) {
+  string[] kept;
+  bool skipValue;
+  foreach (part; options.split) {
+    if (skipValue) {
+      skipValue = false;
+      continue;
+    }
+    if (part == "alpn") {
+      skipValue = true;
+      continue;
+    }
+    kept ~= part;
+  }
+  return kept.join(" ");
 }
 
 /// HAProxy 的 IPv6 地址必须带方括号。
