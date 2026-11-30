@@ -121,6 +121,13 @@
             >
               {{ proxyStatusLabel }}
             </t-tag>
+            <t-tag v-if="proxyBackendWarning" size="small" theme="warning" variant="light">
+              <template #icon><ErrorCircleFilledIcon /></template>
+              {{ proxyBackendWarning }}
+            </t-tag>
+            <t-button size="small" variant="outline" :disabled="!proxyHosts.length" @click="proxyHealthVisible = true">
+              健康
+            </t-button>
             <t-button
               size="small"
               variant="outline"
@@ -372,13 +379,16 @@
       <p v-if="serviceErrorTruncated" class="agent-muted">日志与详情已截断，完整内容请打开实例日志。</p>
       <pre v-if="serviceErrorLogTail.length" class="agent-log">{{ serviceErrorLogTail.join('\n') }}</pre>
     </t-dialog>
+
+    <ProxyHealthDialog v-model:visible="proxyHealthVisible" :project="selectedProject" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { JsonApiRequestError } from '@beangle/ems-app'
-import { CopyIcon, DownloadIcon } from 'tdesign-icons-vue-next'
+import { CopyIcon, DownloadIcon, ErrorCircleFilledIcon } from 'tdesign-icons-vue-next'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
+import ProxyHealthDialog from '@/components/ProxyHealthDialog.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getMicdnProject, reloadMicdnProject } from '@/api/micdn'
@@ -420,6 +430,7 @@ const proxyEndpoint = ref('')
 const proxyEngine = ref('')
 const micdnReloading = ref(false)
 const proxyApplying = ref(false)
+const proxyHealthVisible = ref(false)
 let configOpsGeneration = 0
 const serviceLoading = ref<Record<string, boolean>>({})
 const serviceErrorVisible = ref(false)
@@ -650,13 +661,27 @@ const proxyVersionText = computed(() => {
   return versions.size > 0 ? [...versions].join(' / ') : '版本未上报'
 })
 const proxyEngineValid = computed(() => proxyEngine.value === 'haproxy')
+const proxyBackendStats = computed(() => {
+  const servers = proxyHosts.value.flatMap((host) => proxyAgentFor(host)?.proxy?.servers ?? [])
+  return {
+    total: servers.length,
+    down: servers.filter((server) => server.status && server.status !== 'UP').length,
+    available: proxyHosts.value.some((host) => proxyAgentFor(host)?.proxy?.available === true),
+    hasState: proxyHosts.value.some((host) => proxyAgentFor(host)?.proxy !== undefined),
+  }
+})
 const proxyBackendSummary = computed(() => {
-  const servers = proxyHosts.value
-    .map((host) => proxyAgentFor(host)?.proxy?.servers ?? [])
-    .find((items) => items.length > 0) ?? []
-  if (servers.length === 0) return ''
-  const up = servers.filter((server) => server.status === 'UP').length
-  return `${up}/${servers.length} 后端 UP`
+  const { total, down } = proxyBackendStats.value
+  if (total === 0) return ''
+  return `${total - down}/${total} 后端 UP`
+})
+const proxyBackendWarning = computed(() => {
+  const { total, down, available, hasState } = proxyBackendStats.value
+  if (!hasState) return ''
+  if (!available) return '后端状态不可用'
+  if (total === 0 || down === 0) return ''
+  if (down === total) return '后端全部异常'
+  return `${down} 个后端异常`
 })
 
 function hostList(value: unknown): string[] {

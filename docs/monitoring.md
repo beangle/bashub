@@ -115,8 +115,8 @@ stats socket 没有域名维度，后端状态按节点区分。
 - 端点整体：所有 backend 都没有 UP 才红；某个 backend 全 DOWN 是「部分不可用」；单台 server DOWN 只放在明细里。
 - `lastChangeSeconds` 是采样时刻的“已持续秒数”，页面按采样时间换算，不直接当实时值。
 
-入口：PC 项目详情「Proxy」页的「端点运行状态」卡片；PC 监控在线节点的 Proxy 摘要显示 `x/y 后端 UP`；
-手机端项目概览的代理组件摘要同样显示。数据接口是
+入口：PC 在线监控的 Proxy 摘要显示 `x/y 后端 UP` 和异常提示；点旁边的「健康」按钮打开弹窗查看
+完整后端表。项目详情不再平铺 server 健康。手机端项目概览的代理组件摘要同样显示。数据接口是
 `GET /api/bashub/monitor/agents/{project}/endpoints`。
 
 进入项目总览、或在端点卡片点「请求节点上报」时，页面会调用 `POST /api/bashub/monitor/agents/health`

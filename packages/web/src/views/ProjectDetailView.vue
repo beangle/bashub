@@ -179,82 +179,6 @@
             <article v-if="proxyEngineValid" class="detail-card">
               <header class="detail-card__head">
                 <div>
-                  <h4>端点运行状态</h4>
-                  <p>代理节点上报的后端健康；单台后端故障不升级为端点故障。</p>
-                </div>
-                <div class="detail-card__actions">
-                  <t-button
-                    size="small"
-                    variant="outline"
-                    :loading="endpointRefreshing"
-                    title="让在线节点立即上报一次 HAProxy 状态"
-                    @click="refreshEndpointHealth"
-                  >
-                    请求节点上报
-                  </t-button>
-                </div>
-              </header>
-              <p v-if="endpointHealth.length === 0" class="empty-text">
-                暂无端点健康数据（节点未上报，或当前不在采样窗口内）。
-              </p>
-              <div v-for="node in endpointHealth" :key="node.ip" class="endpoint-health">
-                <div class="endpoint-health__title">
-                  <strong>{{ node.ip }}</strong>
-                  <span>{{ endpointNames(node) }}</span>
-                </div>
-                <div class="endpoint-health__node">
-                  <div class="endpoint-health__meta">
-                    <span>{{ node.online ? '在线' : '离线' }}</span>
-                    <span>{{ endpointNodeAge(node) }}</span>
-                    <t-tag :theme="endpointNodeTheme(node)" variant="light">{{ endpointNodeLabel(node) }}</t-tag>
-                  </div>
-                  <p v-if="!node.available" class="empty-text">
-                    统计不可用：节点没有提供 HAProxy stats socket。
-                  </p>
-                  <table v-else-if="node.servers.length > 0" class="endpoint-table">
-                    <thead>
-                      <tr><th>后端</th><th>服务器</th><th>地址</th><th>状态</th><th>检查</th><th>持续</th></tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="server in node.servers" :key="server.backend + '/' + server.name">
-                        <td>{{ server.backend || '—' }}</td>
-                        <td>{{ server.name || '—' }}</td>
-                        <td><code>{{ server.addr || '—' }}</code></td>
-                        <td>
-                          <t-tag :theme="serverTheme(server)" variant="light">{{ server.status || '—' }}</t-tag>
-                        </td>
-                        <td>{{ server.checkStatus || '—' }}</td>
-                        <td>{{ durationText(server.lastChangeSeconds) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p v-else class="empty-text">该节点没有后端 server 数据。</p>
-                  <p v-if="node.truncated" class="empty-text">行数过多，仅显示前 200 个后端 server。</p>
-                </div>
-              </div>
-            </article>
-
-            <article class="detail-card">
-              <header class="detail-card__head">
-                <div>
-                  <h4>{{ proxyEngineLabel }} 配置预览</h4>
-                  <p>与管理台查看端点一致，内容只读。</p>
-                </div>
-                <div class="detail-card__actions">
-                  <t-button size="small" variant="outline" :disabled="!proxyConfig" @click="copyText(proxyConfig, '代理配置')">
-                    <template #icon><CopyIcon /></template>
-                    复制
-                  </t-button>
-                </div>
-              </header>
-              <p v-if="warnings.proxy" class="load-error">{{ warnings.proxy }}</p>
-              <pre v-else-if="proxyConfig" class="config-preview">{{ proxyConfig }}</pre>
-              <p v-else class="empty-text">当前 Project 没有可生成的代理配置。</p>
-            </article>
-
-            <article v-if="proxyEngineValid" class="detail-card">
-              <header class="detail-card__head">
-                <div>
                   <h4>HAProxy 路由 map</h4>
                   <p>按路径最长前缀匹配的 bas-routes.map，和代理 bundle 中的文件一致。</p>
                 </div>
@@ -619,7 +543,7 @@ import {
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { computed, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getProjectEndpointHealth, listAgents, requestAgentHealth, type AgentInstance, type AgentProxyServer, type AgentStatus, type EndpointHealthNode } from '@/api/agents'
+import { listAgents, type AgentInstance, type AgentStatus } from '@/api/agents'
 import {
   getMicdnProject,
   reloadMicdnProject,
@@ -701,8 +625,6 @@ const proxyMap = ref('')
 const bundleDownloading = ref(false)
 const proxyApplying = ref(false)
 const proxyStates = ref<ProxyEndpointStatus[]>([])
-const endpointHealth = ref<EndpointHealthNode[]>([])
-const endpointRefreshing = ref(false)
 const micdnReloading = ref(false)
 const serverConfig = ref('')
 const micdn = ref<MicdnProjectDocument>()
@@ -1095,7 +1017,6 @@ function applyProxy() {
           MessagePlugin.success('代理已应用到节点')
         }
         await loadProxyState()
-        await loadEndpointHealth()
         dialog.destroy()
       } catch (error) {
         showOperationError('代理应用失败', errorText(error))
@@ -1146,85 +1067,6 @@ async function loadProxyState() {
 type EndpointTheme = 'success' | 'warning' | 'danger' | 'default'
 
 /** 代理端点健康：在线节点优先，离线节点用最后一份入库快照。 */
-async function loadEndpointHealth() {
-  if (!projectName.value) {
-    endpointHealth.value = []
-    return
-  }
-  try {
-    endpointHealth.value = await getProjectEndpointHealth(projectName.value)
-  } catch (reason) {
-    endpointHealth.value = []
-    warning('endpointHealth', '端点健康', reason)
-  }
-}
-
-async function refreshEndpointHealth() {
-  if (!projectName.value || endpointRefreshing.value) return
-  endpointRefreshing.value = true
-  try {
-    await requestAgentHealth(projectName.value)
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 600))
-      await loadEndpointHealth()
-      if (endpointHealth.value.some((node) => node.sampledAt)) break
-    }
-  } catch (reason) {
-    warning('endpointHealth', '端点健康', reason)
-  } finally {
-    endpointRefreshing.value = false
-  }
-}
-
-function endpointUpCount(node: EndpointHealthNode): number {
-  return node.servers.filter((server) => server.status === 'UP').length
-}
-
-function endpointNames(node: EndpointHealthNode): string {
-  return node.endpoints
-    .map((endpoint) => (endpoint.domain ? `${endpoint.name} (${endpoint.domain})` : endpoint.name))
-    .join(' / ') || '未登记端点'
-}
-
-function endpointNodeLabel(node: EndpointHealthNode): string {
-  if (!node.available) return '统计不可用'
-  if (node.stale) return '数据过期'
-  if (node.servers.length === 0) return '无后端'
-  const up = endpointUpCount(node)
-  if (up === 0) return '全部不可用'
-  if (up < node.servers.length) return '部分不可用'
-  return '正常'
-}
-
-function endpointNodeTheme(node: EndpointHealthNode): EndpointTheme {
-  if (!node.available || node.servers.length === 0) return 'default'
-  if (node.stale) return 'warning'
-  const up = endpointUpCount(node)
-  if (up === 0) return 'danger'
-  if (up < node.servers.length) return 'warning'
-  return 'success'
-}
-
-function serverTheme(server: AgentProxyServer): EndpointTheme {
-  if (server.status === 'UP') return 'success'
-  if (server.status === 'DOWN') return 'danger'
-  return 'warning'
-}
-
-function endpointNodeAge(node: EndpointHealthNode): string {
-  if (!node.sampledAt || node.ageSeconds < 0) return '无采样'
-  return `最后采样 ${durationText(node.ageSeconds)}前${node.online ? '' : '（节点离线）'}`
-}
-
-function durationText(seconds?: number): string {
-  if (seconds === undefined || seconds < 0) return '—'
-  if (seconds < 60) return `${seconds} 秒`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes} 分钟`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} 小时`
-  return `${Math.floor(hours / 24)} 天`
-}
 
 async function loadProxyMap() {
   proxyMap.value = ''
@@ -1382,7 +1224,6 @@ async function load() {
     await loadEndpointCertificate()
     await loadProxyMap()
     await loadProxyState()
-    await loadEndpointHealth()
   } else {
     warning('endpoint', '代理点', endpointResult.reason)
   }
@@ -1931,59 +1772,5 @@ onMounted(load)
   }
 }
 
-.endpoint-health + .endpoint-health {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--td-component-stroke);
-}
 
-.endpoint-health__title {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.endpoint-health__title span {
-  color: var(--td-text-color-secondary);
-  font-size: 13px;
-}
-
-.endpoint-health__node {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--td-bg-color-container-hover);
-}
-
-.endpoint-health__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  color: var(--td-text-color-secondary);
-  font-size: 13px;
-}
-
-.endpoint-table {
-  width: 100%;
-  margin-top: 8px;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.endpoint-table th,
-.endpoint-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--td-component-stroke);
-  text-align: left;
-}
-
-.endpoint-table th {
-  color: var(--td-text-color-secondary);
-  font-weight: 500;
-}
-
-.endpoint-table code {
-  font-size: 12px;
-}
 </style>

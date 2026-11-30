@@ -83,9 +83,9 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
 - 新增 `bas.mon_endpoint_health`（迁移 `20261128-04-endpoint-health.sql`），每个
   `(project, 节点 IP)` 只保留最新快照；节点离线时显示最后已知并标记过期。早期草稿若已建出
   `endpoint` 列，再执行 `20261128-05-drop-endpoint-column.sql` 清理。
-- 新增 `GET /api/bashub/monitor/agents/{project}/endpoints`；PC 项目详情 Proxy 页增加
-  「端点运行状态」，PC/手机端节点摘要显示 `x/y 后端 UP`。同一 IP 上的多个端点合并为一个
-  节点块。
+- 新增 `GET /api/bashub/monitor/agents/{project}/endpoints`；在线监控的 Proxy 摘要显示
+  `x/y 后端 UP` 和异常提示，点「健康」打开完整后端表。项目详情不再平铺 server 健康；
+  同一 IP 上的多个端点合并为一个节点。
 - 新增 `POST /api/bashub/monitor/agents/{project}/health` 和 `POST .../agents/health`，让页面进入
   项目总览或点端点卡片「请求上报」时立即采样一次；服务端按 project 限流 10 秒，不再干等 5 分钟周期。
 

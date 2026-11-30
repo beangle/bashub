@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     FarmServersEditor: typeof import('./src/components/FarmServersEditor.vue')['default']
     MicdnBindingEditor: typeof import('./src/components/MicdnBindingEditor.vue')['default']
+    ProxyHealthDialog: typeof import('./src/components/ProxyHealthDialog.vue')['default']
     ResourceDetailPanel: typeof import('./src/components/ResourceDetailPanel.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
