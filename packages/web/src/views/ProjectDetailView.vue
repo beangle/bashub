@@ -176,6 +176,24 @@
               </p>
             </article>
 
+            <article class="detail-card">
+              <header class="detail-card__head">
+                <div>
+                  <h4>{{ proxyEngineLabel }} 配置预览</h4>
+                  <p>与管理台查看端点一致，内容只读。</p>
+                </div>
+                <div class="detail-card__actions">
+                  <t-button size="small" variant="outline" :disabled="!proxyConfig" @click="copyText(proxyConfig, '代理配置')">
+                    <template #icon><CopyIcon /></template>
+                    复制
+                  </t-button>
+                </div>
+              </header>
+              <p v-if="warnings.proxy" class="load-error">{{ warnings.proxy }}</p>
+              <pre v-else-if="proxyConfig" class="config-preview">{{ proxyConfig }}</pre>
+              <p v-else class="empty-text">当前 Project 没有可生成的代理配置。</p>
+            </article>
+
             <article v-if="proxyEngineValid" class="detail-card">
               <header class="detail-card__head">
                 <div>
@@ -1063,8 +1081,6 @@ async function loadProxyState() {
     warning('proxyState', '代理应用状态', reason)
   }
 }
-
-type EndpointTheme = 'success' | 'warning' | 'danger' | 'default'
 
 /** 代理端点健康：在线节点优先，离线节点用最后一份入库快照。 */
 
