@@ -35,6 +35,13 @@
 
     <section class="mobile-card">
       <header class="mobile-card__head">
+        <h3 class="mobile-card__title">用户配置</h3>
+      </header>
+      <a class="mobile-link-button" href="/portal/user/profile">打开用户配置</a>
+    </section>
+
+    <section class="mobile-card">
+      <header class="mobile-card__head">
         <h3 class="mobile-card__title">外观</h3>
       </header>
       <label class="mobile-theme-row">
