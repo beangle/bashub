@@ -88,7 +88,7 @@
             <span class="summary-label">Micdn</span>
             <strong class="summary-address" :title="micdnHosts.join(', ')">{{ micdnHosts.join(', ') || '未登记' }}</strong>
             <span class="summary-meta">
-              {{ configOpsLoading ? '读取中…' : `${micdnComponentCount} 个组件` }}
+              {{ configOpsLoading ? '读取中…' : `${micdnComponentCount} 个组件 · ${micdnVersionText}` }}
             </span>
             <t-tag
               size="small"
@@ -616,6 +616,14 @@ const micdnStates = computed(() => micdnHosts.value.map((host) => micdnAgentFor(
 const micdnAllRunning = computed(() =>
   micdnStates.value.length > 0 && micdnStates.value.every((state) => state === 'active'),
 )
+const micdnVersionText = computed(() => {
+  const versions = new Set<string>()
+  for (const host of micdnHosts.value) {
+    const version = micdnAgentFor(host)?.os?.micdn?.version
+    if (version) versions.add(version)
+  }
+  return versions.size > 0 ? [...versions].join(' / ') : '版本未上报'
+})
 const micdnStatusLabel = computed(() => {
   if (micdnHosts.value.length === 0) return '未登记'
   if (!micdnAllOnline.value) return '节点离线'

@@ -184,8 +184,17 @@ final class AgentSession {
         if (mem.type != Json.Type.undefined)
           osReport["mem"] = mem;
         auto micdn = jsonGet(message.body, "micdn");
-        if (micdn.type != Json.Type.undefined)
+        if (micdn.type != Json.Type.undefined) {
+          // 版本是 report:os 的静态信息；轻量 health 没带版本时不要把它冲掉。
+          auto previous = jsonGet(osReport, "micdn");
+          auto incoming = jsonGet(micdn, "version");
+          auto existing = jsonGet(previous, "version");
+          auto missing = incoming.type == Json.Type.undefined
+              || (incoming.type == Json.Type.string && incoming.get!string.length == 0);
+          if (missing && existing.type == Json.Type.string)
+            micdn["version"] = existing;
           osReport["micdn"] = micdn;
+        }
         auto proxyState = jsonGet(message.body, "proxyState");
         if (proxyState.type != Json.Type.undefined)
           osReport["proxyState"] = proxyState;

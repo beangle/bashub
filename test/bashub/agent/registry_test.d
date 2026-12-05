@@ -103,6 +103,15 @@ unittest {
   assert(summary["os"].type == Json.Type.undefined);
 }
 
+@("health keeps the micdn version reported by report:os") unittest {
+  auto session = new AgentSession("demo");
+  session.accept(envelope("report:os", "2026-12-02T10:00:00+08:00",
+      `{"micdn":{"active":true,"state":"active","version":"0.4.3"}}`));
+  session.accept(envelope("report:health", "2026-12-02T10:01:00+08:00",
+      `{"servers":[],"micdn":{"active":true,"state":"active"}}`));
+  assert(session.osReport["micdn"]["version"].get!string == "0.4.3");
+}
+
 @("health state is derived from basReport for older agents") unittest {
   auto session = new AgentSession("demo");
   session.accept(envelope("report:bas", "2026-10-16T10:00:03+08:00",
