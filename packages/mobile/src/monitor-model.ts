@@ -40,6 +40,8 @@ export interface MobileProject extends ProjectInfo {
   stopped: number
   error: number
   instanceTotal: number
+  memoryPercent?: number
+  diskPercent?: number
   status: ProjectStatus
 }
 
@@ -160,10 +162,14 @@ function summaryHealth(summary: AgentSummary): HealthCounts {
   }
 }
 
-function statusOf(counts: HealthCounts, nodeCount: number): ProjectStatus {
+function statusOf(counts: HealthCounts, nodeCount: number,
+    diskPercent: number | undefined, memoryPercent: number | undefined): ProjectStatus {
   if (nodeCount === 0) return 'offline'
   if (counts.error > 0) return 'critical'
+  if (diskPercent !== undefined && diskPercent >= 90) return 'critical'
   if (counts.stopped > 0) return 'warning'
+  if (diskPercent !== undefined && diskPercent >= 80) return 'warning'
+  if (memoryPercent !== undefined && memoryPercent >= 90) return 'warning'
   return 'ok'
 }
 
@@ -182,6 +188,14 @@ export function mergeProjects(projects: ProjectInfo[], summaries: AgentSummary[]
       total.error += current.error
       return total
     }, { running: 0, stopped: 0, error: 0 })
+    const disks = related
+      .map((summary) => summary.diskPercent)
+      .filter((value): value is number => typeof value === 'number')
+    const memories = related
+      .map((summary) => summary.memoryPercent)
+      .filter((value): value is number => typeof value === 'number')
+    const diskPercent = disks.length ? Math.max(...disks) : undefined
+    const memoryPercent = memories.length ? Math.max(...memories) : undefined
     return {
       ...project,
       nodeCount: related.length,
@@ -189,7 +203,9 @@ export function mergeProjects(projects: ProjectInfo[], summaries: AgentSummary[]
       stopped: counts.stopped,
       error: counts.error,
       instanceTotal: counts.running + counts.stopped + counts.error,
-      status: statusOf(counts, related.length),
+      memoryPercent,
+      diskPercent,
+      status: statusOf(counts, related.length, diskPercent, memoryPercent),
     }
   })
 }

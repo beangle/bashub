@@ -127,7 +127,7 @@ import {
   relationshipTargets,
   type ResourceRow,
 } from '@/api/resource'
-import { listAgents, requestAgentHealth, type AgentStatus } from '@/api/agents'
+import { listAgentSummaries, requestAgentHealth, type AgentSummary } from '@/api/agents'
 
 type HealthLevel = 'ok' | 'warning' | 'critical'
 
@@ -186,34 +186,27 @@ function initials(title: string): string {
   return title.trim().slice(0, 1).toUpperCase() || 'P'
 }
 
-function memoryUsage(agent: AgentStatus): number | undefined {
-  const mem = agent.os?.mem
-  if (!mem || typeof mem.total !== 'number' || typeof mem.available !== 'number' || mem.total <= 0) return undefined
-  return Math.round(((mem.total - mem.available) / mem.total) * 100)
+function memoryUsage(agent: AgentSummary): number | undefined {
+  return typeof agent.memoryPercent === 'number' ? agent.memoryPercent : undefined
 }
 
-function diskUsage(agent: AgentStatus): number | undefined {
-  const values = (agent.os?.disk ?? [])
-    .filter((disk) => disk.mount !== '/boot' && !disk.mount?.startsWith('/boot/'))
-    .filter((disk): disk is { total: number; available: number } => typeof disk.total === 'number' && typeof disk.available === 'number' && disk.total > 0)
-    .map((disk) => (disk.total - disk.available) / disk.total)
-  return values.length ? Math.round(Math.max(...values) * 100) : undefined
+function diskUsage(agent: AgentSummary): number | undefined {
+  return typeof agent.diskPercent === 'number' ? agent.diskPercent : undefined
 }
 
-function cpuText(agent: AgentStatus): string {
-  const cpu = agent.os?.cpu
+function cpuText(agent: AgentSummary): string {
+  const cpu = agent.cpu
   if (!cpu || typeof cpu.load1 !== 'number') return '—'
   const cores = typeof cpu.cores === 'number' && cpu.cores > 0 ? ` / ${cpu.cores}核` : ''
   return `${cpu.load1.toFixed(1)}${cores}`
 }
 
-function instanceStats(agent: AgentStatus): { total: number; running: number; stopped: number; error: number } {
+function instanceStats(agent: AgentSummary): { total: number; running: number; stopped: number; error: number } {
   const health = agent.health ?? []
-  const declared = agent.basReport?.declared
-  const total = Array.isArray(declared) ? declared.length : health.length
-  const running = health.filter((item) => item.state === 'running').length
+  const running = typeof agent.running === 'number' ? agent.running : health.filter((item) => item.state === 'running').length
   const error = health.filter((item) => item.state === 'error').length
-  return { total, running, stopped: Math.max(0, total - running - error), error }
+  const stopped = typeof agent.stopped === 'number' ? agent.stopped : Math.max(0, health.length - running - error)
+  return { total: running + stopped + error, running, stopped, error }
 }
 
 function endpointAlerts(rows: ResourceRow[], projectId: string): HealthAlert[] {
@@ -231,7 +224,7 @@ function endpointAlerts(rows: ResourceRow[], projectId: string): HealthAlert[] {
   return alerts
 }
 
-function buildProject(project: ResourceRow, agents: AgentStatus[], endpoints: ResourceRow[], included: Map<string, ResourceRow>): ProjectHealth {
+function buildProject(project: ResourceRow, agents: AgentSummary[], endpoints: ResourceRow[], included: Map<string, ResourceRow>): ProjectHealth {
   const attributes = project.attributes
   const org = relationshipTargets(project, 'org')[0]
   const orgRow = org ? included.get(`${org.type}:${org.id}`) || included.get(org.id) : undefined
@@ -253,7 +246,7 @@ function buildProject(project: ResourceRow, agents: AgentStatus[], endpoints: Re
   }, { total: 0, running: 0, stopped: 0, error: 0 })
   const memory = relatedAgents.map(memoryUsage).filter((value): value is number => value !== undefined)
   const disk = relatedAgents.map(diskUsage).filter((value): value is number => value !== undefined)
-  const cpu = relatedAgents.map((agent) => agent.os?.cpu?.load1).filter((value): value is number => typeof value === 'number')
+  const cpu = relatedAgents.map((agent) => agent.cpu?.load1).filter((value): value is number => typeof value === 'number')
   const alerts: HealthAlert[] = []
   if (relatedAgents.length === 0) alerts.push({ level: 'warning', text: '无在线节点，无法采集运行数据' })
   if (stats.error > 0) alerts.push({ level: 'critical', text: `${stats.error} 个实例异常` })
@@ -305,7 +298,7 @@ async function reload() {
   try {
     const [projectPage, agents, endpointPage] = await Promise.all([
       listResource('/projects', { pageSize: 500, include: ['org'] }),
-      listAgents(),
+      listAgentSummaries(),
       listResource('/endpoints', { pageSize: 500 }),
     ])
     const included = new Map<string, ResourceRow>()

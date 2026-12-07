@@ -200,6 +200,9 @@ export interface AgentSummary {
   connectedAt?: string
   lastSeenAt?: string
   healthAt?: string
+  cpu?: AgentCpuInfo
+  memoryPercent?: number
+  diskPercent?: number
   running?: number
   stopped?: number
   health?: AgentHealth[]
@@ -244,8 +247,17 @@ export interface AgentServiceResult {
   pid?: number
 }
 
-export async function listAgents(): Promise<AgentStatus[]> {
-  const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(apiPath('monitor', '/agents/status'))
+export async function listAgents(project?: string): Promise<AgentStatus[]> {
+  const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(
+    apiPath('monitor', '/agents/status'),
+    project ? { query: { project } } : undefined,
+  )
+  return result.agents ?? []
+}
+
+/** 在线列表轻量摘要：不带 OS 全量、webapps 和部署明细。 */
+export async function listAgentSummaries(): Promise<AgentSummary[]> {
+  const result = await apiClient.getPlain<{ agents?: AgentSummary[] }>(apiPath('monitor', '/agents/summary'))
   return result.agents ?? []
 }
 

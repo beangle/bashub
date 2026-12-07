@@ -225,7 +225,8 @@ Freemarker 模板运行时，不属于 JSON:API。
   可能有多项，按 `ip` 区分）：project / projectId / projectTitle / ip / host / org / basctl / bas / basHome /
   supports / connectedAt / lastSeenAt / os / basReport / health。`projectId` 供前端跳到配置详情；
   `projectTitle` 是 project 的说明，SPA 用它当卡片大标题（`org` 只用于 Logo 与兜底）。
-  只在线的、只留最近一次；断连即摘除。`basReport.instances` 只含运行中实例；
+  只在线的、只留最近一次；断连即摘除。`?project=<qualifiedName>` 只返回该项目的在线节点；
+  项目监控页必须带这个参数，不能拉全部项目再在前端过滤。`basReport.instances` 只含运行中实例；
   `basReport.declared` 是本机 `server.xml` 声明的实例，控制台按 `id` 合并两者，停止后仍保留实例行并
   提供启动入口。`basReport.instances[].webapps[].title` 与 `basReport.declared[].webapps[].title`
   都由 hub 读 project 的 webapp 配置反查 artifact.title 后补上（先按 gav，再按 context）：agent 只上报 gav/context，不扩协议，
@@ -237,9 +238,10 @@ Freemarker 模板运行时，不属于 JSON:API。
   名的 `org.` 前缀从 `organizations` 查得），SPA 只用它的 Logo 与兜底标题；查不到就省略该字段。
 - 读轻量摘要：`GET /api/bashub/monitor/agents/summary` → `{"agents":[…]}`，每台机器一项，只含
   project / projectId / projectTitle / ip / host / org / basctl / bas / supports / connectedAt / lastSeenAt / healthAt / health
-  以及 `running` / `stopped` 计数，不携带 OS 与 webapps，供不需要实例明细的调用方使用。SPA 的实例表
-  要显示 pid / 端口 / webapps，因此每 30 秒轮询的是完整 `/agents/status`；点节点的“刷新”会先让 agent
-  重报再取一次。
+  以及 `running` / `stopped` 计数、`memoryPercent` / `diskPercent` 水位和 `cpu` 摘要，不携带完整 OS
+  与 webapps，供项目列表做轻量告警。SPA 的实例表
+  要显示 pid / 端口 / webapps，因此每 30 秒轮询的是当前项目的完整 `/agents/status?project=...`；
+  点节点的“刷新”会先让 agent 重报再取一次。
 - 读端点健康：`GET /api/bashub/monitor/agents/{project}/endpoints` →
   `{"nodes":[{ip, online, sampledAt, ageSeconds, stale, available,
   endpoints:[{name,domain}], servers:[{backend,name,addr,status,checkStatus,lastChangeSeconds}]}]}`。

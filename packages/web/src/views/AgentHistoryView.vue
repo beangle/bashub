@@ -314,7 +314,7 @@ async function reload() {
   try {
     const [historyResult, agentsResult] = await Promise.allSettled([
       readAgentHistory(project.value, { days }),
-      listAgents(),
+      listAgents(project.value),
     ])
     if (historyResult.status === 'rejected') throw historyResult.reason
     history.value = historyResult.value

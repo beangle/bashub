@@ -216,6 +216,10 @@ export interface AgentSummary {
   healthAt?: string
   running?: number
   stopped?: number
+  /** 节点内存使用率，0–100；未上报时不出现。 */
+  memoryPercent?: number
+  /** 节点磁盘最高使用率（排除 /boot），0–100；未上报时不出现。 */
+  diskPercent?: number
   health?: AgentHealth[]
 }
 

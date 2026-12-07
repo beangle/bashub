@@ -280,6 +280,12 @@ unittest {
   assert(list[0]["project"].get!string == "openurp.demo");
   assert(list[1]["host"].get!string == "app1");
   assert(list[1]["projectId"].get!string == "1002", "前端用 projectId 跳到配置详情");
+
+  ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/monitor/agents/status?project=openurp.prod");
+  assert(ex.status == 200);
+  auto filtered = parseJson(ex.body)["agents"].get!(Json[]);
+  assert(filtered.length == 1);
+  assert(filtered[0]["project"].get!string == "openurp.prod");
   assert(list[1]["projectTitle"].get!string == "生产配置", "卡片大标题用 project 的说明");
   // 卡片大标题：按 project 的 org 前缀补上机构展示信息
   assert(list[0]["org"]["name"].get!string == "openurp");
@@ -1646,4 +1652,18 @@ unittest {
       ["Authorization": "Bearer fedcba9876543210fedcba9876543210"]);
   assert(ex.status == 200, ex.body);
   assert(parseJson(ex.body)["endpoints"].get!(Json[]).length == 0);
+}
+
+@("agents/status gives newly onboarded agents stable basReport arrays") unittest {
+  auto agents = new AgentRegistry();
+  auto router = newRouter(false, agents);
+  agents.attach("shcmusic.yjs", "2001").host = "new-node";
+
+  auto ex = call(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/monitor/agents/status?project=shcmusic.yjs");
+  assert(ex.status == 200);
+  auto item = parseJson(ex.body)["agents"].get!(Json[])[0];
+  assert(item["basReport"]["instances"].type == Json.Type.array);
+  assert(item["basReport"]["declared"].type == Json.Type.array);
+  assert(item["health"].type == Json.Type.array);
 }

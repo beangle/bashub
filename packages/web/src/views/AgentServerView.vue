@@ -412,7 +412,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    agents.value = await listAgents()
+    agents.value = await listAgents(project)
     if (!agent.value) throw new Error('节点不在线')
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : String(reason)

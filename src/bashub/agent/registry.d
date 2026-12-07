@@ -26,7 +26,19 @@ import vibe.data.json : Json;
 
 import std.algorithm : canFind, sort;
 import std.array : appender;
-import std.string : strip;
+import std.string : startsWith, strip;
+
+private double jsonNumber(Json value) {
+  if (value.type == Json.Type.int_)
+    return cast(double) value.get!long;
+  if (value.type == Json.Type.float_)
+    return value.get!double;
+  return -1;
+}
+
+private string jsonTextValue(Json value) {
+  return value.type == Json.Type.string ? value.get!string : "";
+}
 
 /// 一次请求的最终状态。
 enum RequestOutcome {
@@ -351,7 +363,7 @@ final class AgentSession {
     item["osAt"] = Json(osAt);
     item["os"] = osReport;
     item["basAt"] = Json(basAt);
-    item["basReport"] = basReport;
+    item["basReport"] = normalizedBasReport();
     item["healthAt"] = Json(healthAt);
     item["health"] = healthJson(effectiveHealth);
     if (proxyKnown) {
@@ -397,6 +409,9 @@ final class AgentSession {
     item["connectedAt"] = Json(connectedAt);
     item["lastSeenAt"] = Json(lastSeenAt);
     item["healthAt"] = Json(healthAt);
+    auto cpu = jsonGet(osReport, "cpu");
+    if (cpu.type == Json.Type.object)
+      item["cpu"] = cpu;
 
     auto servers = effectiveHealth;
     long running;
@@ -410,7 +425,61 @@ final class AgentSession {
     item["running"] = Json(running);
     item["stopped"] = Json(stopped);
     item["health"] = healthJson(servers);
+    addResourcePercents(item);
     return item;
+  }
+
+  /// 新接入/未完成上报的项目也要有稳定的数组形状，页面不需要猜字段是否存在。
+  private Json normalizedBasReport() {
+    auto report = basReport;
+    if (report.type != Json.Type.object)
+      report = Json.emptyObject;
+    if (jsonGet(report, "instances").type != Json.Type.array)
+      report["instances"] = Json(Json[].init);
+    if (jsonGet(report, "declared").type != Json.Type.array)
+      report["declared"] = Json(Json[].init);
+    return report;
+  }
+
+  /// 轻量摘要里的内存/磁盘水位；让手机项目列表也能按 PC 的阈值报警。
+  private void addResourcePercents(ref Json item) {
+    if (osReport.type != Json.Type.object)
+      return;
+    auto mem = jsonGet(osReport, "mem");
+    if (mem.type == Json.Type.object) {
+      auto total = jsonNumber(jsonGet(mem, "total"));
+      auto available = jsonNumber(jsonGet(mem, "available"));
+      if (total > 0 && available >= 0)
+        item["memoryPercent"] = Json(cast(long) (((total - available) * 100 / total) + 0.5));
+    }
+
+    auto disks = jsonGet(osReport, "disk");
+    double maxUsed = -1;
+    if (disks.type == Json.Type.array) {
+      foreach (ref disk; disks.get!(Json[])) {
+        if (disk.type != Json.Type.object)
+          continue;
+        auto mount = jsonTextValue(jsonGet(disk, "mount"));
+        if (isIgnoredDiskMount(mount))
+          continue;
+        auto diskTotal = jsonNumber(jsonGet(disk, "total"));
+        auto diskAvailable = jsonNumber(jsonGet(disk, "available"));
+        if (diskTotal <= 0 || diskAvailable < 0)
+          continue;
+        auto used = (diskTotal - diskAvailable) / diskTotal;
+        if (used > maxUsed)
+          maxUsed = used;
+      }
+    }
+    if (maxUsed >= 0)
+      item["diskPercent"] = Json(cast(long) (maxUsed * 100 + 0.5));
+  }
+
+  /// 系统/只读挂载不是数据盘；snap 的 loop 挂载可用空间常为 0，不能当容量告警。
+  private static bool isIgnoredDiskMount(string mount) {
+    return mount == "/boot" || mount.startsWith("/boot/")
+        || mount == "/snap" || mount.startsWith("/snap/")
+        || mount.startsWith("/var/lib/snapd/snap/");
   }
 
   /// 新 agent 用 `report:health`；老 agent 没有该原语时从 `report:bas` 推导，保持向后兼容。
@@ -817,10 +886,12 @@ final class AgentRegistry {
   }
 
   /// `GET /api/bashub/monitor/agents/status` 的数组。
-  Json status() {
+  Json status(string project = "") {
     Json[] items;
     auto now = MonoTime.currTime;
     foreach (session; online()) {
+      if (project.length > 0 && session.project != project)
+        continue;
       auto item = session.status;
       auto key = session.project ~ "\0" ~ session.groupName;
       if (auto link = key in linkMutexes) {

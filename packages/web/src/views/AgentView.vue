@@ -476,17 +476,28 @@ const logHeader = () => {
   return logInstance.value ? `${who} · ${logInstance.value} 日志` : `${who} · 实例日志`
 }
 
+let loadGeneration = 0
+let loadingProject = ''
+
 async function load(quiet = false) {
-  if (loading.value && quiet) return
+  const project = selectedProject.value
+  // 轮询只在同一个项目上合并；切换项目时必须立即发起新请求。
+  if (loading.value && quiet && project === loadingProject) return
+  const generation = ++loadGeneration
+  loadingProject = project
   loading.value = true
   if (!quiet) error.value = ''
   try {
-    // 一个 project 可以有多台 agent：/agents/status 每台一项，页面按 project 分组展示。
-    agents.value = await listAgents()
+    // 有选中项目时只取该项目的 agent；没有选中项目时才取全部用于初始选择。
+    const result = await listAgents(project || undefined)
+    if (generation !== loadGeneration) return
+    agents.value = result
   } catch (reason) {
-    error.value = errorText(reason)
+    if (generation === loadGeneration)
+      error.value = errorText(reason)
   } finally {
-    loading.value = false
+    if (generation === loadGeneration)
+      loading.value = false
   }
 }
 
@@ -582,12 +593,13 @@ watch(
   { immediate: true },
 )
 
-watch(selectedProject, (value) => {
+watch(selectedProject, (value, previous) => {
   try {
     window.localStorage.setItem(MONITOR_PROJECT_KEY, value)
   } catch {
     /* 隐私模式等场景忽略写入失败 */
   }
+  if (value && value !== previous) void load(true)
 })
 
 watch(
@@ -725,9 +737,9 @@ async function loadConfigOps(projectId?: string) {
   const errors: string[] = []
   if (micdnResult.status === 'fulfilled') {
     micdnHosts.value = [...new Set(
-      micdnResult.value.config.servers.map((server) => server.host.trim()).filter(Boolean),
+      (micdnResult.value.config?.servers ?? []).map((server) => server.host.trim()).filter(Boolean),
     )]
-    micdnComponentCount.value = micdnResult.value.components.length
+    micdnComponentCount.value = micdnResult.value.components?.length ?? 0
   } else {
     errors.push('Micdn 配置加载失败')
   }
@@ -1408,9 +1420,15 @@ function diskCapacityText(disk: AgentDiskInfo): string {
   return `${format(used)}/${format(disk.total)} ${unit}`
 }
 
+function isIgnoredDiskMount(mount?: string): boolean {
+  return mount === '/boot' || !!mount?.startsWith('/boot/')
+    || mount === '/snap' || !!mount?.startsWith('/snap/')
+    || !!mount?.startsWith('/var/lib/snapd/snap/')
+}
+
 function diskEntries(agent: AgentStatus): AgentDiskInfo[] {
   return (agent.os?.disk ?? [])
-    .filter((disk) => disk.mount !== '/boot' && !disk.mount?.startsWith('/boot/'))
+    .filter((disk) => !isIgnoredDiskMount(disk.mount))
     .sort((a, b) => (a.mount === '/' ? -1 : b.mount === '/' ? 1 : (a.mount || '').localeCompare(b.mount || '')))
 }
 

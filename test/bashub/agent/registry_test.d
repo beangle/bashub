@@ -112,6 +112,18 @@ unittest {
   assert(session.osReport["micdn"]["version"].get!string == "0.4.3");
 }
 
+@("summary exposes memory and disk percentages") unittest {
+  auto session = new AgentSession("demo");
+  session.accept(envelope("report:os", "2026-12-05T10:00:00+08:00",
+      `{"mem":{"total":1000,"available":200},
+        "disk":[{"mount":"/","total":1000,"available":100},
+                {"mount":"/boot","total":1000,"available":10},
+                {"mount":"/snap/core20/2922","total":1000,"available":0}]}`));
+  auto summary = session.summary;
+  assert(summary["memoryPercent"].get!long == 80);
+  assert(summary["diskPercent"].get!long == 90);
+}
+
 @("health state is derived from basReport for older agents") unittest {
   auto session = new AgentSession("demo");
   session.accept(envelope("report:bas", "2026-10-16T10:00:03+08:00",

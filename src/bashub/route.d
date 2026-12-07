@@ -2218,9 +2218,10 @@ class HubService {
   void agentStatus(HTTPServerRequest req, HTTPServerResponse res) {
     if (!requireAuth(req, res, opts))
       return;
+    auto project = req.query.get("project", "").strip;
     Json agentsJson;
     try
-      agentsJson = agents.status;
+      agentsJson = agents.status(project);
     catch (Exception e) {
       logError("Collect agent status failed: %s", e.msg);
       writeJsonApi(res, errorDocument(500, "在线节点查询失败", e.msg), HTTPStatus.internalServerError);

@@ -1197,7 +1197,7 @@ async function load() {
         include: ['artifact'],
         pageSize: 1000,
       }),
-      listAgents(),
+      listAgents(projectName.value),
       readProjectConfig(projectId, 'proxy'),
       readProjectConfig(projectId, 'server'),
       getMicdnProject(projectId),
