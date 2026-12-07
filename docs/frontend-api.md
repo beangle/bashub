@@ -236,7 +236,8 @@ Freemarker 模板运行时，不属于 JSON:API。
   `instances`（运行态）：新增/移入目标 → 待加载，删除/移出目标 → 待删除，版本/组件/上下文/urls/端口变化 → 待重启，
   hub 配置与 `declared` 不一致 → 未下发。只看在线节点；`libs`/`unpack` 等 agent 未上报的字段看不出来。`org` 是 project 所属机构的展示信息 `{name,title,shortTitle,logoUrl}`（按 project
   名的 `org.` 前缀从 `organizations` 查得），SPA 只用它的 Logo 与兜底标题；查不到就省略该字段。
-- 读轻量摘要：`GET /api/bashub/monitor/agents/summary` → `{"agents":[…]}`，每台机器一项，只含
+- 读轻量摘要：`GET /api/bashub/monitor/agents/summary` → `{"agents":[…]}`，可用
+  `?project=<qualifiedName>` 只取一个项目；每台机器一项，只含
   project / projectId / projectTitle / ip / host / org / basctl / bas / supports / connectedAt / lastSeenAt / healthAt / health
   以及 `running` / `stopped` 计数、`memoryPercent` / `diskPercent` 水位和 `cpu` 摘要，不携带完整 OS
   与 webapps，供项目列表做轻量告警。SPA 的实例表

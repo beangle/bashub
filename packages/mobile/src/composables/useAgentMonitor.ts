@@ -61,11 +61,11 @@ export function useAgentMonitor(options: AgentMonitorOptions): AgentMonitor {
       try {
         const wantSummary = mode !== 'status'
         const wantStatus = mode !== 'summary'
-        const [summaryResult, statusResult] = await Promise.all([
-          wantSummary ? listAgentSummaries() : Promise.resolve<AgentSummary[]>([]),
-          wantStatus ? listAgents() : Promise.resolve<AgentStatus[]>([]),
-        ])
         const project = options.project()
+        const [summaryResult, statusResult] = await Promise.all([
+          wantSummary ? listAgentSummaries(project || undefined) : Promise.resolve<AgentSummary[]>([]),
+          wantStatus ? listAgents(project || undefined) : Promise.resolve<AgentStatus[]>([]),
+        ])
         summaries.value = filterByProject(summaryResult, project)
         statuses.value = filterByProject(statusResult, project)
         updatedAt.value = clock()

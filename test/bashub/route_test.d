@@ -374,6 +374,14 @@ unittest {
   assert(item["health"].get!(Json[]).length == 2);
   assert(item["os"].type == Json.Type.undefined);
   assert(item["basReport"].type == Json.Type.undefined);
+
+  agents.attach("openurp.demo").host = "app0";
+  ex = call(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/monitor/agents/summary?project=openurp.prod");
+  assert(ex.status == 200, ex.body);
+  auto filtered = parseJson(ex.body)["agents"].get!(Json[]);
+  assert(filtered.length == 1);
+  assert(filtered[0]["project"].get!string == "openurp.prod");
 }
 
 @("agents/endpoints merges the live proxy snapshot with endpoint ips") unittest {

@@ -2249,8 +2249,9 @@ class HubService {
   void agentSummary(HTTPServerRequest req, HTTPServerResponse res) {
     if (!requireAuth(req, res, opts))
       return;
+    auto project = req.query.get("project", "").strip;
     auto doc = Json.emptyObject;
-    doc["agents"] = withProjectInfo(agents.summary);
+    doc["agents"] = withProjectInfo(agents.summary(project));
     writeJsonApi(res, doc, HTTPStatus.ok);
   }
 

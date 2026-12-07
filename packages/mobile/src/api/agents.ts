@@ -262,8 +262,11 @@ export interface AgentServiceResult {
   pid?: number
 }
 
-export async function listAgents(): Promise<AgentStatus[]> {
-  const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(apiPath('monitor', '/agents/status'))
+export async function listAgents(project?: string): Promise<AgentStatus[]> {
+  const result = await apiClient.getPlain<{ agents?: AgentStatus[] }>(
+    apiPath('monitor', '/agents/status'),
+    project ? { query: { project } } : undefined,
+  )
   return result.agents ?? []
 }
 
@@ -276,8 +279,11 @@ export async function getProjectEndpointHealth(project: string): Promise<Endpoin
 }
 
 /** 在线列表轻量摘要：不带 OS 与 webapps，适合手机端项目列表与 30 秒轮询。 */
-export async function listAgentSummaries(): Promise<AgentSummary[]> {
-  const result = await apiClient.getPlain<{ agents?: AgentSummary[] }>(apiPath('monitor', '/agents/summary'))
+export async function listAgentSummaries(project?: string): Promise<AgentSummary[]> {
+  const result = await apiClient.getPlain<{ agents?: AgentSummary[] }>(
+    apiPath('monitor', '/agents/summary'),
+    project ? { query: { project } } : undefined,
+  )
   return result.agents ?? []
 }
 

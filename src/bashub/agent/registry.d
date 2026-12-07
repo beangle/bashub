@@ -910,10 +910,13 @@ final class AgentRegistry {
   }
 
   /// `GET /api/bashub/monitor/agents/summary` 的数组；只含在线状态与实例摘要。
-  Json summary() {
+  Json summary(string project = "") {
     Json[] items;
-    foreach (session; online())
+    foreach (session; online()) {
+      if (project.length > 0 && session.project != project)
+        continue;
       items ~= session.summary;
+    }
     return Json(items);
   }
 
