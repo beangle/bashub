@@ -8,3 +8,4 @@ create index idx_8663nggim2n448wsyygff27s0 on bas.ems_menus_resources (menu_id);
 create index idx_mon_server_samples_project_time on bas.mon_server_samples (project_id,sampled_at);
 create index idx_mon_server_events_project_time on bas.mon_server_events (project_id,created_at);
 create index idx_mon_server_events_project_instance_time on bas.mon_server_events (project_id,instance,created_at);
+create index idx_cfg_micdn_configs_project on bas.cfg_micdn_configs (project_id);

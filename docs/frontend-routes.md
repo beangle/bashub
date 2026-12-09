@@ -37,8 +37,8 @@
 管理台通用 CRUD 的 API 能力域与主表前缀一致：`bas.ems_*` → `ems`、`bas.cfg_*` → `config`、
 `bas.cdn_*` → `micdn` 专用端点。EMS 权限资源名使用不带 `/api/bashub` 根前缀的
 `/{能力域}/{资源}`，例如 `/ems/apps`、`/ems/app-groups`、`/config/projects`。
-其中 `project-micdn`、`project-micdn-components` 虽是 `cfg_` 表，但不参与通用 CRUD，
-由 Project 聚合的 `/api/bashub/micdn/projects/{id}` 管理。
+其中 `micdn-configs` 虽是 `cfg_` 表，但不参与通用 CRUD，由 Project 聚合的
+`/api/bashub/micdn/projects/{id}` 管理。
 
 所有接口在本文中都写完整路径，不再省略能力域前缀。API 路径必须带能力域；不存在
 `/api/bashub/{project}`、`/api/bashub/{resource}` 这类无域兼容入口。
@@ -91,7 +91,7 @@ SPA 页面路由使用与后端一致的能力域前缀：`/ems/*`、`/config/*`
 |---|---|---|
 | `/config/projects/:id/external-routes` | 外部路由，`ExternalRoutesView` | 从代理详情进入；`GET/POST/PATCH/DELETE /api/bashub/config/external-routes` |
 | `/config/projects/:id` | 配置详情，`ProjectDetailView` | `GET /api/bashub/config/projects/{id}?include=org`<br>`GET /api/bashub/config/farms/search?filter[farm.project.id]={id}&include=engine`<br>`GET /api/bashub/config/hosts/search?filter[host.project.id]={id}`<br>`GET /api/bashub/config/webapps/search?filter[webapp.project.id]={id}&include=artifact`<br>`GET /api/bashub/config/servers/search?filter[server.farm.id]={farmIds}&include=farm,host`<br>`GET /api/bashub/monitor/agents/status`<br>`GET /api/bashub/monitor/agents/{project}/endpoints`<br>`GET /api/bashub/config/projects/{id}/proxy`<br>`GET /api/bashub/config/projects/{id}/proxy-state`<br>`POST /api/bashub/config/projects/{id}/proxy/apply`<br>`POST /api/bashub/micdn/projects/{id}/reload`<br>`GET /api/bashub/config/projects/{id}/server`<br>`GET /api/bashub/config/projects/{id}/certificate`<br>`PATCH /api/bashub/config/projects/{id}/certificate`<br>`GET /api/bashub/micdn/projects/{id}` |
-| `/micdn/projects/:id` | Micdn 配置，`MicdnProjectView` | `GET /api/bashub/micdn/projects/{id}`<br>`PATCH /api/bashub/micdn/projects/{id}`<br>`GET /api/bashub/micdn/projects/{id}/micdn.xml` |
+| `/micdn/projects/:id` | Micdn 配置列表与编辑，`MicdnProjectView` | `GET /api/bashub/micdn/projects/{id}`<br>`POST /api/bashub/micdn/projects/{id}/configs`<br>`PATCH /api/bashub/micdn/projects/{id}/configs/{configId}`<br>`DELETE /api/bashub/micdn/projects/{id}/configs/{configId}`<br>`POST /api/bashub/micdn/projects/{id}/configs/{configId}/reload`<br>`GET /api/bashub/micdn/projects/{id}/configs/{configId}/micdn.xml` |
 | `/micdn/components` | Micdn 组件目录，`CdnComponentsView` | `GET /api/bashub/micdn/components`<br>`POST /api/bashub/micdn/components`<br>`PATCH /api/bashub/micdn/components/{id}`<br>`DELETE /api/bashub/micdn/components/{id}` |
 | `/micdn/components/:id` | 组件详情，`CdnComponentDetailView` | `GET /api/bashub/micdn/components/{id}` |
 | `/config/platform-features/:id` | 平台功能详情，`PlatformFeatureDetailView` | `GET /api/bashub/config/platform-features/{id}`、`PATCH /api/bashub/config/platform-features/{id}`<br>`GET /api/bashub/config/platform-features/search`<br>`GET /api/bashub/config/platforms/search`<br>`GET /api/bashub/config/platform-feature-scripts/search?filter[platformFeatureScript.feature.id]={id}`<br>`POST /api/bashub/config/platform-feature-scripts`<br>`PATCH /api/bashub/config/platform-feature-scripts/{id}`、`DELETE /api/bashub/config/platform-feature-scripts/{id}` |
@@ -170,8 +170,8 @@ EMS 自身资源使用 `ems` 域：
 | 删除 | `DELETE /api/bashub/ems/{resource}/{id}` |
 
 两个域都只暴露 `hubRegistry()` 中登记且属于该域的资源。Micdn 专用的 `cdn-components`、
-`project-micdn`、`project-micdn-components` 不在任何管理台通用 CRUD 中，分别使用
-`/api/bashub/micdn/components` 和 `/api/bashub/micdn/projects/{id}`。
+`micdn-configs` 不在任何管理台通用 CRUD 中，分别使用 `/api/bashub/micdn/components` 和
+`/api/bashub/micdn/projects/{id}`。
 
 菜单新增与修改虽然仍使用 `POST /api/bashub/ems/menus`、`PATCH /api/bashub/ems/menus/{id}`，但由专用处理器
 处理 `indexno` 并重排同级节点，不使用通用 CRUD 处理器。
@@ -210,8 +210,8 @@ EMS 自身资源使用 `ems` 域：
 | `GET /api/bashub/config/{project}/proxy-bundle` | 下载完整代理配置与证书 bundle |
 | `GET /api/bashub/config/{project}/script/{host}` | 下载主机检查脚本 |
 | `GET /api/bashub/ems/{project}/menus/{appName}` | 拉取应用的 EMS 菜单与资源 XML |
-| `GET /api/bashub/micdn/{project}/micdn.xml` | micdn 下载完整配置 |
-| `POST /api/bashub/micdn/projects/{id}/reload` | 管理台人工触发（Project 详情页 Micdn 卡片）：按 `config.servers` 找在线 agent，下发 `micdn:reload` |
+| `GET /api/bashub/micdn/{project}/micdn.xml[?host=<ip>]` | micdn 节点下载自己的完整配置；按 `?host=` 或对端 IP 匹配配置的 `hosts` |
+| `POST /api/bashub/micdn/projects/{id}/reload` | 管理台人工触发（Project 详情页 Micdn 卡片）：按所有配置的 `hosts` 找在线 agent，下发 `micdn:reload` |
 | `WS /api/bashub/monitor/agents/{project}/channel` | basctl 建立节点通道 |
 
 机器端点的鉴权和配置分发细节见 [`frontend-api.md`](frontend-api.md)。

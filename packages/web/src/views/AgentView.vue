@@ -88,7 +88,7 @@
             <span class="summary-label">Micdn</span>
             <strong class="summary-address" :title="micdnHosts.join(', ')">{{ micdnHosts.join(', ') || '未登记' }}</strong>
             <span class="summary-meta">
-              {{ configOpsLoading ? '读取中…' : `${micdnComponentCount} 个组件 · ${micdnVersionText}` }}
+              {{ configOpsLoading ? '读取中…' : `${micdnConfigCount} 份配置 · ${micdnComponentCount} 个组件 · ${micdnVersionText}` }}
             </span>
             <t-tag
               size="small"
@@ -424,6 +424,7 @@ const error = ref('')
 const configOpsLoading = ref(false)
 const configOpsError = ref('')
 const micdnHosts = ref<string[]>([])
+const micdnConfigCount = ref(0)
 const micdnComponentCount = ref(0)
 const proxyHosts = ref<string[]>([])
 const proxyEndpoint = ref('')
@@ -715,6 +716,7 @@ async function loadConfigOps(projectId?: string) {
   configOpsLoading.value = true
   configOpsError.value = ''
   micdnHosts.value = []
+  micdnConfigCount.value = 0
   proxyHosts.value = []
   proxyEndpoint.value = ''
   proxyEngine.value = ''
@@ -736,10 +738,12 @@ async function loadConfigOps(projectId?: string) {
 
   const errors: string[] = []
   if (micdnResult.status === 'fulfilled') {
-    micdnHosts.value = [...new Set(
-      (micdnResult.value.config?.servers ?? []).map((server) => server.host.trim()).filter(Boolean),
-    )]
-    micdnComponentCount.value = micdnResult.value.components?.length ?? 0
+    const configs = micdnResult.value.configs ?? []
+    micdnConfigCount.value = configs.length
+    micdnHosts.value = [...new Set(configs.flatMap((entry) => entry.hosts).map((host) => host.trim()).filter(Boolean))]
+    micdnComponentCount.value = new Set(
+      configs.flatMap((entry) => entry.bindings.map((binding) => binding.componentId)),
+    ).size
   } else {
     errors.push('Micdn 配置加载失败')
   }

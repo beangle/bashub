@@ -322,7 +322,12 @@ async function loadProjectOps(projectId: string | undefined): Promise<void> {
   const errors: string[] = []
   if (micdnResult.status === 'fulfilled') {
     micdnHosts.value = [
-      ...new Set(micdnResult.value.config.servers.map((server) => server.host.trim()).filter(Boolean)),
+      ...new Set(
+        micdnResult.value.configs
+          .flatMap((entry) => entry.hosts)
+          .map((host) => host.trim())
+          .filter(Boolean),
+      ),
     ]
   } else {
     errors.push('Micdn 配置加载失败')

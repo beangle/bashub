@@ -171,8 +171,8 @@ pnpm add @beangle/bui-vue@^0.0.5                   # 正式版直接写区间
 - 资源列表保持原有页签组织方式，页签组路由带能力域前缀：
   `/config/org-config`、`/config/platform-ops`、`/config/farm-hosts`、`/ems/app-config`、
   `/ems/menu-config`。组内每个页签仍调用对应资源的 `config` / `ems` API；独立资源只有未入组的
-  `engines`、`artifacts`、`webapps` 和从属页面 `servers`。Micdn 聚合页使用
-  `/micdn/projects/:id`、`/micdn/components`，监控使用 `/monitor/agents`。
+  `engines`、`artifacts`、`webapps` 和从属页面 `servers`。Micdn 配置页使用
+  `/micdn/projects/:id`（一个 Project 可有多份配置）、`/micdn/components`，监控使用 `/monitor/agents`。
   旧的无域页签组路径和资源独立页面入口都不注册，也没有重定向。
 
 ## 手机端监控与部署（独立 SPA）

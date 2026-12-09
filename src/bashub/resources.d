@@ -315,12 +315,14 @@ Registry hubRegistry() {
       [],
       "name"),
     Resource(
-      "project-micdn", "projectMicdn", "bas.cfg_project_micdn", "project_id",
-      [Column("config", "config", Kind.jsonDocument),
+      "micdn-configs", "micdnConfigs", "bas.cfg_micdn_configs", "id",
+      [Column("hosts", "hosts", Kind.jsonArray),
+       Column("endpoint_ids", "endpointIds", Kind.jsonArray),
+       Column("config", "config", Kind.jsonDocument),
        Column("components", "components", Kind.jsonDocument)],
+      [Relation("project", "project_id", "projects")],
       [],
-      [],
-      "project_id"),
+      "id"),
   ];
   foreach (ref item; items) {
     item.entityAlias = aliasOf(item.path);
@@ -368,8 +370,8 @@ private string[] requiredOf(string path) {
     return ["app", "name", "title"];
   case "cdn-components":
     return ["kind", "name", "mountName", "spec"];
-  case "project-micdn":
-    return ["config", "components"];
+  case "micdn-configs":
+    return ["project", "config", "components"];
   default:
     return null;
   }
@@ -388,8 +390,8 @@ private string aliasOf(string path) {
     return "appGroup";
   case "cdn-components":
     return "cdnComponents";
-  case "project-micdn":
-    return "projectMicdn";
+  case "micdn-configs":
+    return "micdnConfig";
   default:
     return path.endsWith("s") ? path[0 .. $ - 1] : path;
   }

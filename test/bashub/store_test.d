@@ -52,7 +52,7 @@ unittest {
   assert(store.search(reg.find("resources"), Query.init)["meta"]["page"]["total"].get!long == 2);
   assert(store.search(reg.find("menus"), Query.init)["meta"]["page"]["total"].get!long == 2);
   assert(store.search(reg.find("cdn-components"), Query.init)["meta"]["page"]["total"].get!long == 2);
-  assert(store.search(reg.find("project-micdn"), Query.init)["meta"]["page"]["total"].get!long == 1);
+  assert(store.search(reg.find("micdn-configs"), Query.init)["meta"]["page"]["total"].get!long == 1);
   assert(store.backend == "memory");
 }
 
@@ -238,7 +238,7 @@ unittest {
   assert(component["data"]["attributes"]["spec"]["sources"].get!(Json[]).length == 1);
 
   Json micdn;
-  assert(store.fetch(reg.find("project-micdn"), "1002", Query.init, micdn));
+  assert(store.fetch(reg.find("micdn-configs"), "18001", Query.init, micdn));
   assert(micdn["data"]["attributes"]["config"]["listen"].get!string == "0.0.0.0:8888");
 }
 

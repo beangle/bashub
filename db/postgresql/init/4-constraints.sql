@@ -9,7 +9,7 @@ alter table bas.cfg_external_routes add constraint fk_cfg_external_routes_projec
 alter table bas.cfg_external_routes add constraint fk_cfg_external_routes_endpoint foreign key (endpoint_id) references bas.cfg_endpoints (id);
 alter table bas.cfg_platform_feature_scripts add constraint fk_jog57ijvhnujc2n1vb889cx8c foreign key (feature_id) references bas.cfg_platform_features (id);
 alter table bas.cfg_platform_feature_scripts add constraint fk_tn5avaugjeejhifxstb9ro16h foreign key (platform_id) references bas.cfg_platforms (id);
-alter table bas.cfg_project_micdn add constraint fk_cfg_project_micdn_project foreign key (project_id) references bas.cfg_projects (id);
+alter table bas.cfg_micdn_configs add constraint fk_cfg_micdn_configs_project foreign key (project_id) references bas.cfg_projects (id);
 alter table bas.cfg_projects add constraint fk_4vpslg7jh4pk1hg6wdkmttahs foreign key (org_id) references bas.cfg_organizations (id);
 alter table bas.cfg_servers add constraint fk_jhhuv6qg9ym0564nvt2l9wkv6 foreign key (host_id) references bas.cfg_hosts (id);
 alter table bas.cfg_servers add constraint fk_nbm1wemgp4l7srr9c62963yqt foreign key (farm_id) references bas.cfg_farms (id);

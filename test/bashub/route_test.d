@@ -923,8 +923,13 @@ unittest {
 unittest {
   auto router = newRouter();
   auto projectKey = "fedcba9876543210fedcba9876543210";
+  // 只有一份配置时无法确定节点也能下发，保持 basctl 原 URL 兼容。
   auto ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml", ["Authorization": "Bearer " ~ projectKey]);
+  assert(ex.status == 200, ex.body);
+
+  ex = callWithHeaders(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31", ["Authorization": "Bearer " ~ projectKey]);
   assert(ex.status == 200, ex.body);
   assert(ex.contentType == "application/xml");
   assert(ex.body.canFind(
@@ -942,25 +947,25 @@ unittest {
   assert(ex.body.canFind(`<doc name="manual" npm="@beangle/manual@1.0.0" try-file="index.html"/>`));
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml", ["X-Micdn-Token": projectKey]);
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31", ["X-Micdn-Token": projectKey]);
   assert(ex.status == 200, ex.body);
 
   auto basicValue = "prod:" ~ projectKey;
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml",
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
       ["Authorization": "Basic " ~ cast(string) Base64.encode(cast(const(ubyte)[]) basicValue)]);
   assert(ex.status == 200, ex.body);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml", ["ip": "10.0.0.11"]);
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31", ["ip": "10.0.0.11"]);
   assert(ex.status == 401);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml", ["Authorization": "Bearer wrong"]);
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31", ["Authorization": "Bearer wrong"]);
   assert(ex.status == 401);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml", string[string].init);
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31", string[string].init);
   assert(ex.status == 401);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
@@ -968,46 +973,55 @@ unittest {
   assert(ex.status == 401);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml",
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
       ["Authorization": "Bearer " ~ projectKey, "X-Forwarded-Proto": "https",
        "X-Forwarded-Host": "hub.example.com"]);
   assert(ex.status == 200, ex.body);
   assert(ex.body.canFind(`<prune at="03:30" npm-dev-keep="1" maven-snapshot-keep="1"/>`));
 }
 
-@("project micdn aggregate masks secrets and preserves them on save")
+@("project micdn aggregate exposes one entry per config and preserves secrets on save")
 unittest {
   auto router = newRouter();
   auto ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/micdn/projects/1002");
   assert(ex.status == 200, ex.body);
   auto doc = parseJson(ex.body);
   assert(doc["project"]["qualifiedName"].get!string == "openurp.prod");
-  assert(doc["config"]["auth"]["publishKeySet"].get!bool);
-  assert(doc["config"]["auth"]["downloadKeySet"].get!bool);
-  assert(doc["config"]["auth"].length == 3);
-  assert(doc["config"]["blob"].length == 1);
-  assert(doc["config"]["blob"]["declared"].type == Json.Type.undefined);
-  assert(doc["config"]["remote"].type == Json.Type.undefined);
+  auto configs = doc["configs"].get!(Json[]);
+  assert(configs.length == 1);
+  auto entry = configs[0];
+  assert(entry["id"].get!string == "18001");
+  assert(entry["hosts"].get!(Json[]).length == 1);
+  assert(entry["endpointIds"].get!(Json[]).length == 2);
+  assert(entry["endpoints"].get!(Json[]).length == 2);
+  assert(entry["config"]["auth"]["publishKeySet"].get!bool);
+  assert(entry["config"]["auth"]["downloadKeySet"].get!bool);
+  assert(entry["config"]["auth"].length == 3);
+  assert(entry["config"]["blob"].length == 1);
+  assert(entry["config"]["blob"]["declared"].type == Json.Type.undefined);
+  assert(entry["config"]["remote"].type == Json.Type.undefined);
   assert(doc["project"]["keyMasked"].get!string == "fe**10");
-  assert(doc["bindings"].get!(Json[]).length == 2);
+  assert(entry["bindings"].get!(Json[]).length == 2);
   assert(doc["components"].get!(Json[]).length == 2);
-  assert(doc["xml"].get!string.canFind(`<prune at="03:30"`));
-  assert(doc["xml"].get!string.canFind(`publish-key="********"`));
-  assert(doc["xml"].get!string.canFind(`<bucket name="openurp.prod" key="fe**10"/>`));
-  assert(!doc["xml"].get!string.canFind("publish-secret"));
-  assert(!doc["xml"].get!string.canFind("fedcba9876543210fedcba9876543210"));
+  assert(entry["xml"].get!string.canFind(`<prune at="03:30"`));
+  assert(entry["xml"].get!string.canFind(`publish-key="********"`));
+  assert(entry["xml"].get!string.canFind(`<bucket name="openurp.prod" key="fe**10"/>`));
+  assert(!entry["xml"].get!string.canFind("publish-secret"));
+  assert(!entry["xml"].get!string.canFind("fedcba9876543210fedcba9876543210"));
 
-  auto config = doc["config"];
-  auto savedBindings = doc["bindings"].get!(Json[]);
-  savedBindings[0]["mountName"] = Json("ignored-mount");
   auto body = Json.emptyObject;
-  body["config"] = config;
+  body["hosts"] = entry["hosts"];
+  body["endpointIds"] = entry["endpointIds"];
+  body["config"] = entry["config"];
+  auto savedBindings = entry["bindings"].get!(Json[]);
+  savedBindings[0]["mountName"] = Json("ignored-mount");
   body["bindings"] = Json(savedBindings);
-  ex = call(router, HTTPMethod.PATCH, "http://localhost/api/bashub/micdn/projects/1002", body.toString);
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
   assert(ex.status == 200, ex.body);
 
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml",
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
       ["Authorization": "Bearer fedcba9876543210fedcba9876543210"]);
   assert(ex.status == 200, ex.body);
   assert(ex.body.canFind(`home="~"`));
@@ -1017,13 +1031,14 @@ unittest {
   assert(ex.body.canFind(`<bundle name="bas">`));
   assert(!ex.body.canFind("ignored-mount"));
 
-  auto cleared = doc["config"];
+  auto cleared = entry["config"];
   cleared["auth"] = Json(["maxSize": Json("64M"), "publishKey": Json(""), "downloadKey": Json("")]);
   body["config"] = cleared;
-  ex = call(router, HTTPMethod.PATCH, "http://localhost/api/bashub/micdn/projects/1002", body.toString);
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
   assert(ex.status == 200, ex.body);
   ex = callWithHeaders(router, HTTPMethod.GET,
-      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml",
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
       ["Authorization": "Bearer fedcba9876543210fedcba9876543210"]);
   assert(ex.status == 200, ex.body);
   // 下载 key 由 bashub 自动生成；清空后下次下发会重新生成，但不恢复 publish key。
@@ -1032,27 +1047,99 @@ unittest {
   assert(!ex.body.canFind("publish-key="));
 }
 
+@("project micdn config rejects endpoints already bound to another config")
+unittest {
+  auto router = newRouter();
+  auto ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/projects/1002/configs",
+      `{"config":{"listen":"0.0.0.0:8888"}}`);
+  assert(ex.status == 200, ex.body);
+  auto doc = parseJson(ex.body);
+  auto configs = doc["configs"].get!(Json[]);
+  assert(configs.length == 2);
+  auto created = configs[1];
+  auto body = Json.emptyObject;
+  body["hosts"] = Json([Json("10.0.0.32")]);
+  body["endpointIds"] = Json([Json("9001")]);
+  body["config"] = created["config"];
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/" ~ created["id"].get!string,
+      body.toString);
+  assert(ex.status == 400, ex.body);
+  assert(ex.body.canFind("endpoint 已被配置"));
+}
+
+@("project micdn machine download selects the config by host")
+unittest {
+  auto reg = hubRegistry();
+  auto store = createHubStore(reg, testDao(reg));
+  auto second = Json([
+    "listen": Json("0.0.0.0:9999"),
+    "maven": Json(["remotes": Json.emptyArray, "snapshotRemote": Json("")]),
+    "npm": Json(["remotes": Json.emptyArray, "devRemote": Json("")]),
+    "native": Json.emptyObject,
+    "auth": Json(["publishKey": Json(""), "downloadKey": Json("second-download"), "maxSize": Json("64M")]),
+    "static": Json.emptyObject, "www": Json.emptyObject,
+    "blob": Json(["maxSize": Json("100M")]),
+    "prune": Json(["at": Json("03:30"), "npmDevKeep": Json(1), "mavenSnapshotKeep": Json(1)]),
+  ]);
+  assert(store.insertColumns(reg.find("micdn-configs"), [
+    "project": Json("1002"), "hosts": Json([Json("10.0.0.32")]),
+    "endpoint_ids": Json.emptyArray, "config": second, "components": Json.emptyArray,
+  ]).length > 0);
+  auto router = newRouterWith(reg, store);
+  auto key = "fedcba9876543210fedcba9876543210";
+  auto ex = callWithHeaders(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.32",
+      ["Authorization": "Bearer " ~ key]);
+  assert(ex.status == 200, ex.body);
+  assert(ex.body.canFind(`<micdn listen="0.0.0.0:9999"`));
+  assert(ex.body.canFind(`download-key="second-download"`));
+
+  ex = callWithHeaders(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.99",
+      ["Authorization": "Bearer " ~ key]);
+  assert(ex.status == 404, ex.body);
+}
+
+@("project micdn config rejects a host already used by another config")
+unittest {
+  auto router = newRouter();
+  auto ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/projects/1002/configs",
+      `{"config":{"listen":"0.0.0.0:8888"}}`);
+  assert(ex.status == 200, ex.body);
+  auto created = parseJson(ex.body)["configs"][1];
+  auto body = Json.emptyObject;
+  body["hosts"] = Json([Json("10.0.0.31")]);
+  body["endpointIds"] = Json([Json("9001")]);
+  body["config"] = created["config"];
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/" ~ created["id"].get!string,
+      body.toString);
+  assert(ex.status == 400, ex.body);
+  assert(ex.body.canFind("节点 IP 已被配置"));
+}
+
 @("project micdn returns 404 for missing projects")
 unittest {
   auto router = newRouter();
   auto ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/micdn/projects/9999");
   assert(ex.status == 404, ex.body);
 
-  ex = call(router, HTTPMethod.PATCH, "http://localhost/api/bashub/micdn/projects/9999",
+  ex = call(router, HTTPMethod.POST, "http://localhost/api/bashub/micdn/projects/9999/configs",
       `{"config":{"listen":"0.0.0.0:8888"}}`);
   assert(ex.status == 404, ex.body);
 }
 
-@("project micdn emits blob from the project key without a saved config row")
+@("project without micdn config has no config entry")
 unittest {
   auto router = newRouter();
   auto ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/micdn/projects/1001");
   assert(ex.status == 200, ex.body);
   auto doc = parseJson(ex.body);
   assert(doc["project"]["keySet"].get!bool);
-  assert(doc["config"]["blob"].length == 1);
-  assert(doc["xml"].get!string.canFind(`<blob base="~/blob" max-size="100M">`));
-  assert(doc["xml"].get!string.canFind(`<bucket name="beangle.demo" key="01**ef"/>`));
+  assert(doc["configs"].get!(Json[]).length == 0);
 }
 
 @("webapp libs folds pasted newlines into commas")
@@ -1208,19 +1295,23 @@ unittest {
   // 绑定到 Project 后再删除组件：删除组件必须同时清掉 Project 的绑定。
   auto projectDoc = parseJson(call(router, HTTPMethod.GET,
       "http://localhost/api/bashub/micdn/projects/1002").body);
+  auto entry = projectDoc["configs"][0];
   auto bindBody = Json.emptyObject;
-  bindBody["config"] = projectDoc["config"];
+  bindBody["hosts"] = entry["hosts"];
+  bindBody["endpointIds"] = entry["endpointIds"];
+  bindBody["config"] = entry["config"];
   bindBody["bindings"] = Json([Json(["componentId": Json(bundleId)])]);
-  ex = call(router, HTTPMethod.PATCH, "http://localhost/api/bashub/micdn/projects/1002",
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/" ~ entry["id"].get!string,
       bindBody.toString);
   assert(ex.status == 200, ex.body);
-  assert(parseJson(ex.body)["bindings"].get!(Json[]).length == 1);
+  assert(parseJson(ex.body)["configs"][0]["bindings"].get!(Json[]).length == 1);
 
   ex = call(router, HTTPMethod.DELETE, "http://localhost/api/bashub/micdn/components/" ~ bundleId);
   assert(ex.status == 200, ex.body);
   ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/micdn/projects/1002");
   assert(ex.status == 200, ex.body);
-  assert(parseJson(ex.body)["bindings"].get!(Json[]).length == 0);
+  assert(parseJson(ex.body)["configs"][0]["bindings"].get!(Json[]).length == 0);
   ex = call(router, HTTPMethod.GET, "http://localhost/api/bashub/micdn/components");
   assert(ex.status == 200, ex.body);
   foreach (component; parseJson(ex.body)["data"].get!(Json[]))

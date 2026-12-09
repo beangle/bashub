@@ -148,22 +148,24 @@ SPA 统一使用 `@beangle/ems-app` 的 `EmsJsonApiClient`（`packages/web/src/a
 
 ## `/api/bashub/micdn`
 
-Micdn 资源不挂在通用 CRUD 下，统一在 `/api/bashub/micdn` 暴露。Micdn 配置是 Project 的聚合资源：
-`project-micdn`、`project-micdn-components` 的存储表是 `bas.cfg_*`，但作为 Project 的聚合配置，
-不进入 config 通用 CRUD。
+Micdn 资源不挂在通用 CRUD 下，统一在 `/api/bashub/micdn` 暴露。一个 Project 可以有多个
+`MicdnConfig`：每份配置按节点 IP 定义，绑定一个或多个 endpoint，并将本配置的全部能力
+（maven/npm/native/static/www/blob）暴露到这些 endpoint。一个 endpoint 只能属于一份配置。
 
 | 端点 | 说明 |
 |---|---|
-| `GET /api/bashub/micdn/projects/{id}` | 配置、绑定、组件目录和脱敏 XML |
-| `PATCH /api/bashub/micdn/projects/{id}` | 一次保存 `config` 与 `bindings` |
-| `GET /api/bashub/micdn/projects/{id}/micdn.xml` | 下载含真实密钥的 XML（`no-store`） |
+| `GET /api/bashub/micdn/projects/{id}` | Project、`configs[]`、组件目录；每项含 `hosts`、`endpointIds`、`endpoints[]`、`config`、`bindings` 和脱敏 `xml` |
+| `POST /api/bashub/micdn/projects/{id}/configs` | 新建一份空配置；编辑页再补齐节点与 endpoint |
+| `PATCH /api/bashub/micdn/projects/{id}/configs/{configId}` | 保存 `hosts`、`endpointIds`、`config` 与 `bindings`；节点和 endpoint 不得与其他配置重复 |
+| `DELETE /api/bashub/micdn/projects/{id}/configs/{configId}` | 删除配置；endpoint 保留，只是不再暴露 Micdn |
+| `POST /api/bashub/micdn/projects/{id}/configs/{configId}/reload` | 只 reload 这份配置的节点 |
+| `GET /api/bashub/micdn/projects/{id}/configs/{configId}/micdn.xml` | 下载含真实密钥的 XML（`no-store`） |
 | `GET/POST /api/bashub/micdn/components` | 组件目录列表/新建 |
 | `GET /api/bashub/micdn/components/{id}` | 组件详情、绑定 Project 的部署版本与 context path |
 | `PATCH/DELETE /api/bashub/micdn/components/{id}` | 组件修改/删除 |
 
-`config.servers` 登记运行 micdn 的节点，每项为 `{host}`，例如
-`{"host":"10.0.0.31"}`。节点没有独立名称；`host` 不写入 `micdn.xml`，代理端口统一取
-`config.listen`。SPA 只提供一个节点输入域。
+`hosts` 是运行 micdn 的节点局域网 IP 数组；`endpointIds` 是绑定到这份配置的 endpoint ID 数组。
+节点 IP 与 endpoint 都不写入 `micdn.xml`，代理端口统一取该配置的 `config.listen`。
 
 ## 机器端点（config / ems / micdn / monitor）
 
@@ -179,13 +181,13 @@ Freemarker 模板运行时，不属于 JSON:API。
 
 | URL | 说明 |
 |---|---|
-| `GET /api/bashub/config/{project}/server` | 服务器/集群配置；`Authorization: Bearer <project>:<project.key>` 鉴权。`repository` / `snapshot-repo` / `native-repo` 指向该 Project 的本地 micdn（`servers[].host` + `listen` 端口）；没有 host 时三个元素都不生成。所有 repo 的 `token` 取 Project 的 micdn `<auth download-key>`，缺失时生成 `qualifiedName.<随机串>`；多个 micdn 地址按位置重复同一个 token。不再生成 `<host>` 的 setline 端口、`<setline>` 或 `setline-hostname`。不输出通道凭证 |
+| `GET /api/bashub/config/{project}/server` | 服务器/集群配置；`Authorization: Bearer <project>:<project.key>` 鉴权。`repository` / `snapshot-repo` / `native-repo` 指向该 Project 所有 MicdnConfig 的本地 micdn（每份配置的 `hosts` + `listen` 端口）；没有节点时三个元素都不生成。每个地址的 `token` 取对应配置的 `<auth download-key>`，缺失时生成 `qualifiedName.<随机串>`；多个地址按位置对应各自 token。不再生成 `<host>` 的 setline 端口、`<setline>` 或 `setline-hostname`。不输出通道凭证 |
 | `GET /api/bashub/config/{project}/proxy` | 反向代理配置（haproxy）；使用同样的 Project 令牌。输出完整配置：HAProxy 内联 backend 和 `use_backend`，并包含 Micdn 路径。新客户端应优先使用 `proxy-bundle` |
 | `GET /api/bashub/config/{project}/certificate` | Project 的 PEM 公钥证书（可含完整证书链）；使用同样的 Project 令牌。未配置时返回空 Body |
 | `GET /api/bashub/config/{project}/certificate-key` | Project 的 PEM 私钥；只允许机器令牌下载，`Cache-Control: no-store`。未配置时返回空 Body。管理台永远只返回固定掩码 |
 
 | `GET /api/bashub/ems/{project}/menus/{appName}` | 应用菜单 |
-| `GET /api/bashub/micdn/{project}/micdn.xml` | 完整 micdn 配置（包含 maven/npm/native/auth/static/www/blob）；启用 native 时 `<native>` 带中心 `{origin}/native` 上游；maven/npm/native/www/static 的 base 固定为 `{micdn.home}/maven`、`/npm`、`/native`、`/www`、`/asset`，blob base 固定为 `~/blob`，bucket name 使用 Project qualifiedName；Maven 正式版默认 central + aliyun，NPM 正式版默认 npmmirror + npmjs，SNAPSHOT / NPM 开发版上游由 Micdn 配置页分别把当前 origin 的 `/maven`、`/npm` 写入 `maven.snapshotRemote`、`npm.devRemote`，下发时直接使用存储值，不在请求时猜测代理地址；`X-Micdn-Token` 或 `Authorization: Bearer <project.key>` 鉴权 |
+| `GET /api/bashub/micdn/{project}/micdn.xml[?host=<ip>]` | 节点自己的 micdn 配置（包含 maven/npm/native/auth/static/www/blob）；只有一份配置时直接使用它；多份配置时 `host` 匹配各自的 `hosts`，未带时用对端 IP，没有匹配就 404；启用 native 时 `<native>` 带中心 `{origin}/native` 上游；maven/npm/native/www/static 的 base 固定为 `{micdn.home}/maven`、`/npm`、`/native`、`/www`、`/asset`，blob base 固定为 `~/blob`，bucket name 使用 Project qualifiedName；Maven 正式版默认 central + aliyun，NPM 正式版默认 npmmirror + npmjs，SNAPSHOT / NPM 开发版上游由 Micdn 配置页分别把当前 origin 的 `/maven`、`/npm` 写入 `maven.snapshotRemote`、`npm.devRemote`，下发时直接使用存储值，不在请求时猜测代理地址；`X-Micdn-Token` 或 `Authorization: Bearer <project.key>` 鉴权 |
 | `GET /api/bashub/config/{project}/script/{host}` | 主机脚本（按依赖排序） |
 | `WS /api/bashub/monitor/agents/{project}/channel` | 节点通道：basctl 主动连上来的 WebSocket（**不是** HTTP 接口，握手用 `Authorization: Bearer <project>:<Project.key>`，兼容只发 key），见下 |
 | `GET /api/bashub/config/projects/{id}/server` | 管理台查看最终 server.xml；登录会话鉴权 |

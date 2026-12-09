@@ -2,6 +2,7 @@
 
 ## v0.0.9 (unreleased)
 
+- **Micdn 多配置**：一个 Project 可有多份 MicdnConfig，每份按节点 IP（`hosts`）定义并绑定一个或多个 endpoint；配置的能力暴露到全部绑定 endpoint，一个 endpoint 只能属于一份配置。`cfg_project_micdn` 迁移为 `cfg_micdn_configs`，原配置自动转为一条记录（hosts 取原 `servers`，endpoint 取项目当前全部代理点），迁移 `20261201-01-micdn-configs.sql`。机器下载按节点 IP 选择配置；管理台改为配置列表、逐份编辑与 reload。
 - **手机端「部署」标签**：手机端底部由「监控 / 我的」扩为「监控 / 部署 / 我的」（标签图标用火箭）；`/m/bashub/deploy` 按项目汇总待升级应用与 30 天内到期证书，`/m/bashub/deploy/projects/:project` 列出项目的应用部署与证书；点单条应用进 `/deploy/projects/:project/apps/:app` 详情页，可改组件、上下文、代理点、版本（从组件已发布版本选或手输）与部署目标。已停用的部署不在手机端列出。可升级判定沿用后端 `updatable`（列表行显示「当前 → 目标」）；在详情页改版本只改配置并通知在线节点重新拉取，不会重启实例（重启实例后才生效）；不展示 Project key 与证书私钥，不提供 reset-key、bundle 下载与跨项目批量；部署可在详情页卸载。原 `/manage` 路由随标签一并改为 `/deploy`，旧链接不再可用。
 - **证书过期时间**：解析只在保存时做（从公钥取 notAfter 落库，解析失败才用人工填的值）；列表与证书详情只回 `certificate_not_after` 原列，前端不再动态解析。PC 的证书编辑弹窗以前没预填该字段、保存会把它当空串提交，现在按当前值预填，手工填过的日期不会再丢。
 - **部署首页项目卡片**：项目列表与监控页同一套身份块——机构 Logo（缺省用首字）、名称与 qualifiedName 同行、下方机构名；右侧仍是待升级与证书到期角标。

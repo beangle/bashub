@@ -1,14 +1,16 @@
 import { apiClient } from './client'
 import { apiPath } from './prefix'
 
-export interface MicdnServerInfo {
-  host: string
+export interface MicdnConfigInfo {
+  id: string
+  hosts: string[]
+  endpointIds: string[]
+  endpoints: Array<{ id: string; name: string; domain: string; ips: string }>
+  bindings: Array<{ componentId: string }>
 }
 
 export interface MicdnProjectDocument {
-  config: {
-    servers: MicdnServerInfo[]
-  }
+  configs: MicdnConfigInfo[]
   components: unknown[]
 }
 

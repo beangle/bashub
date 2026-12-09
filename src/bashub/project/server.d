@@ -12,7 +12,7 @@ module bashub.project.server;
 /// 但输出结构保持一致。
 
 import bashub.project.distribution : ProjectData, artifactGav, loadProjectData, webappGav;
-import bashub.project.micdnconfig : ensureMicdnDownloadKey, micdnServerBases, readMicdnConfig;
+import bashub.project.micdnconfig : MicdnProjectView, ensureMicdnDownloadKey, loadMicdnProject, micdnServerBases;
 import bashub.project.resolver : ProjectContext;
 
 import beangle.commons.xml : escapeXml;
@@ -24,7 +24,7 @@ import beangle.jsonapi.store : Store;
 
 import vibe.data.json : Json;
 
-import std.algorithm : map, sort;
+import std.algorithm : canFind, map, sort;
 import std.array : Appender, appender, join, split;
 import std.conv : to;
 import std.json : JSONType, JSONValue, parseJSON;
@@ -103,15 +103,24 @@ string renderServerXml(Store store, Registry reg, const ProjectContext context,
   auto projectName = attributeText(context.data, "qualifiedName");
   if (projectName.length == 0)
     projectName = attributeText(context.data, "name");
-  auto downloadKey = ensureMicdnDownloadKey(store, reg, context.id, projectName);
-  Json micdnConfig;
-  readMicdnConfig(store, reg, context.id, micdnConfig);
-  auto bases = micdnServerBases(micdnConfig);
+  string[] bases;
+  string[] baseTokens;
+  MicdnProjectView micdnView;
+  if (loadMicdnProject(store, reg, context.id, micdnView)) {
+    foreach (ref record; micdnView.configs) {
+      auto key = ensureMicdnDownloadKey(store, reg, record.id, projectName);
+      foreach (base; micdnServerBases(record.config, record.hosts)) {
+        if (bases.canFind(base))
+          continue;
+        bases ~= base;
+        baseTokens ~= key;
+      }
+    }
+  }
   if (bases.length > 0) {
     auto mavenRemotes = bases.map!(base => base ~ "/maven").join(",");
     auto nativeRemotes = bases.map!(base => base ~ "/native").join(",");
-    auto tokens = bases.length > 0 && downloadKey.length > 0
-        ? replicate(downloadKey, bases.length).join(",") : "";
+    auto tokens = baseTokens.join(",");
     xml.put("  <repository remote=\"");
     xml.put(escapeXml(mavenRemotes));
     xml.put("\"");

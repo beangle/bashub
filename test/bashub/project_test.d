@@ -161,35 +161,6 @@ unittest {
   assert(!xml.canFind("<native-repo"));
 }
 
-@("micdn server registrations normalize host and stay out of micdn.xml")
-unittest {
-  auto raw = defaultMicdnConfig();
-  raw["servers"] = Json([
-    Json(["name": Json("cdn02"), "host": Json("2001:db8::2")]),
-    Json(["name": Json("cdn01"), "host": Json(" 10.0.0.31 ")]),
-  ]);
-  auto config = normalizeMicdnConfig(raw);
-  assert(config["servers"].length == 2);
-  assert(config["servers"][0]["host"].get!string == "10.0.0.31");
-  assert(config["servers"][1]["host"].get!string == "2001:db8::2");
-  auto xml = renderMicdnXml(config, [], "prod", "fedcba9876543210fedcba9876543210");
-  assert(!xml.canFind("host"));
-  assert(!xml.canFind("cdn01"));
-
-  auto invalid = defaultMicdnConfig();
-  invalid["servers"] = Json([
-    Json(["name": Json("cdn01"), "host": Json("0.0.0.0")]),
-  ]);
-  auto error = expectConfigError({ normalizeMicdnConfig(invalid); });
-  assert(error.field == "servers[0].host");
-
-  invalid["servers"] = Json([
-    Json(["name": Json("cdn01"), "host": Json("127.0.0.1:8888")]),
-  ]);
-  error = expectConfigError({ normalizeMicdnConfig(invalid); });
-  assert(error.field == "servers[0].host");
-}
-
 @("proxy config groups webapps by their target server set")
 unittest {
   Registry reg;
@@ -309,7 +280,7 @@ unittest {
   assert(findProject(reg, store, "openurp.prod", project));
 
   MicdnState state;
-  assert(loadMicdnState(store, reg, project.id, state));
+  assert(loadMicdnState(store, reg, "18001", state));
   // maven/npm/native 的 base 不可配置，即使旧配置塞了值也必须落回 home 下的默认目录。
   state.config["maven"]["base"] = Json("/tmp/not-micdn");
   auto xml = renderMicdnXml(state.config, state.components,
@@ -542,10 +513,7 @@ unittest {
   auto store = createHubStore(reg, testDao(reg));
   auto config = defaultMicdnConfig();
   config["listen"] = Json("0.0.0.0:8888");
-  config["servers"] = Json([
-    Json(["name": Json("cdn01"), "host": Json("10.0.0.31")]),
-  ]);
-  assert(store.updateColumns(reg.find("project-micdn"), "1002", ["config": config]));
+  assert(store.updateColumns(reg.find("micdn-configs"), "18001", ["config": config]));
   ProjectContext project;
   assert(findProject(reg, store, "openurp.prod", project));
   auto text = renderProxyForEndpoint(store, reg, project, "edge-ip");
@@ -596,16 +564,9 @@ unittest {
 @("micdn server bases use host and listen port once each") unittest {
   auto config = defaultMicdnConfig();
   config["listen"] = Json("0.0.0.0:8888");
-  config["servers"] = Json([
-    Json(["host": Json("10.0.0.31")]),
-    Json(["host": Json("10.0.0.31")]),
-    Json(["host": Json("10.0.0.32")]),
-    Json(["host": Json("0.0.0.0")]),
-  ]);
-  auto bases = micdnServerBases(config);
+  auto bases = micdnServerBases(config, ["10.0.0.31", "10.0.0.31", "10.0.0.32", "0.0.0.0"]);
   assert(bases == ["http://10.0.0.31:8888", "http://10.0.0.32:8888"]);
-  config["servers"] = Json.emptyArray;
-  assert(micdnServerBases(config).length == 0);
+  assert(micdnServerBases(config, []).length == 0);
 }
 
 
@@ -632,4 +593,49 @@ unittest {
   assert(jsonGet(config, "logFile").type == Json.Type.undefined);
   assert(jsonGet(config, "logLevel").type == Json.Type.undefined);
   assert(jsonGet(jsonGet(config, "blob"), "publicImages").type == Json.Type.undefined);
+}
+
+@("server.xml aggregates repositories from every micdn config") unittest {
+  Registry reg;
+  auto store = newStore(reg);
+  auto second = defaultMicdnConfig();
+  second["listen"] = Json("0.0.0.0:8888");
+  second["auth"] = Json(["publishKey": Json(""), "downloadKey": Json("second-secret"), "maxSize": Json("64M")]);
+  second["maven"] = Json(["remotes": Json.emptyArray, "snapshotRemote": Json("")]);
+  second["npm"] = Json(["remotes": Json.emptyArray, "devRemote": Json("")]);
+  second["native"] = Json.emptyObject;
+  auto id = store.insertColumns(reg.find("micdn-configs"), [
+    "project": Json("1002"), "hosts": Json([Json("10.0.0.32")]),
+    "endpoint_ids": Json.emptyArray, "config": second, "components": Json.emptyArray,
+  ]);
+  assert(id == "18002");
+  ProjectContext project;
+  assert(findProject(reg, store, "openurp.prod", project));
+  auto xml = renderServerXml(store, reg, project);
+  assert(xml.canFind(`remote="http://10.0.0.31:8888/maven,http://10.0.0.32:8888/maven"`));
+  assert(xml.canFind(`token="download-secret,second-secret"`));
+  assert(xml.canFind(`remote="http://10.0.0.31:8888/native,http://10.0.0.32:8888/native"`));
+}
+
+@("proxy picks the micdn config bound to the endpoint") unittest {
+  Registry reg;
+  auto store = newStore(reg);
+  auto second = defaultMicdnConfig();
+  second["listen"] = Json("0.0.0.0:9999");
+  auto id = store.insertColumns(reg.find("micdn-configs"), [
+    "project": Json("1002"), "hosts": Json([Json("10.0.0.32")]),
+    "endpoint_ids": Json([Json("9001")]), "config": second, "components": Json.emptyArray,
+  ]);
+  assert(id == "18002");
+  assert(store.updateColumns(reg.find("micdn-configs"), "18001", [
+    "endpoint_ids": Json([Json("9002")]),
+  ]));
+  ProjectContext project;
+  assert(findProject(reg, store, "openurp.prod", project));
+  auto web = renderProxyForEndpoint(store, reg, project, "edge-web");
+  assert(web.canFind("server s1 10.0.0.32:9999 check"));
+  assert(!web.canFind("10.0.0.31:8888"));
+  auto ip = renderProxyForEndpoint(store, reg, project, "edge-ip");
+  assert(ip.canFind("server s1 10.0.0.31:8888 check"));
+  assert(!ip.canFind("10.0.0.32:9999"));
 }

@@ -54,8 +54,8 @@ MemoryDao testDao(Registry reg) {
     dao.seed(reg.find("menus"), row);
   foreach (row; componentRows())
     dao.seed(reg.find("cdn-components"), row);
-  foreach (row; projectMicdnRows())
-    dao.seed(reg.find("project-micdn"), row);
+  foreach (row; micdnConfigRows())
+    dao.seed(reg.find("micdn-configs"), row);
 
   auto farms = reg.find("farms");
   dao.seedMany(farms, "servers", "4001", ["5001", "5002"]);
@@ -327,11 +327,10 @@ private Row[] componentRows() {
   ];
 }
 
-private Row[] projectMicdnRows() {
+private Row[] micdnConfigRows() {
   auto config = Json.emptyObject;
   config["listen"] = Json("0.0.0.0:8888");
   config["logFile"] = Json("console");
-  config["servers"] = Json([Json(["host": Json("10.0.0.31")])]);
 
   auto maven = Json.emptyObject;
   maven["remotes"] = Json([Json("https://repo1.maven.org/maven2")]);
@@ -357,12 +356,13 @@ private Row[] projectMicdnRows() {
   config["blob"] = Json([
     "base": Json("/var/lib/micdn/blob"), "maxSize": Json("50M"),
   ]);
-  auto item = row("1002", [
+  return [row("18001", [
+    "project": Json("1002"),
+    "hosts": Json([Json("10.0.0.31")]),
+    "endpoint_ids": Json([Json("9001"), Json("9002")]),
     "config": config,
     "components": Json([Json("17001"), Json("17002")]),
-  ]);
-  item["project_id"] = Json("1002");
-  return [item];
+  ])];
 }
 
 /// 行里的外键用**关系名**当键（对应 SQL 的 `t.org_id as org`）。

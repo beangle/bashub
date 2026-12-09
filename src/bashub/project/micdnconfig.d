@@ -18,7 +18,7 @@ import beangle.commons.xml : escapeXml;
 import beangle.data.query : Query;
 import beangle.data.resource : Registry, Resource;
 import beangle.data.value : Row, jsonGet, jsonText, rowGet;
-import beangle.jsonapi.document : attributeText, relationshipId;
+import beangle.jsonapi.document : attributeStrings, attributeText, relationshipId;
 import beangle.jsonapi.store : Store;
 
 import vibe.data.json : Json, parseJson;
@@ -49,7 +49,16 @@ struct BoundComponent {
   Json spec;
 }
 
-/// 聚合读取的中间状态；保存时也用它拿到旧密钥与旧绑定。
+/// 一个 Micdn 部署配置：按节点 IP 定义，绑定一个或多个 endpoint。
+struct MicdnConfigRecord {
+  string id;
+  string[] hosts;
+  string[] endpointIds;
+  Json config;
+  BoundComponent[] components;
+}
+
+/// 渲染一份配置所需的中间状态。
 struct MicdnState {
   Json config;
   BoundComponent[] components;
@@ -59,7 +68,9 @@ struct MicdnState {
 /// 一个 Project 的完整配置视图。
 struct MicdnProjectView {
   Json project;
-  MicdnState state;
+  MicdnConfigRecord[] configs;
+  Json[] endpoints;
+  Json[] catalog;
   string projectKey;
 }
 
@@ -95,7 +106,6 @@ Json defaultMicdnConfig() {
   auto blob = Json.emptyObject;
   blob["maxSize"] = Json("100M");
   root["blob"] = blob;
-  root["servers"] = Json.emptyArray;
   auto prune = Json.emptyObject;
   prune["at"] = Json("03:30");
   prune["npmDevKeep"] = Json(1);
@@ -118,7 +128,6 @@ Json normalizeMicdnConfig(Json input) {
   normalizeAuth(source, result);
   normalizeBlob(source, result);
   normalizePrune(source, result);
-  normalizeServers(source, result);
   return result;
 }
 
@@ -215,9 +224,18 @@ bool loadMicdnProject(Store store, Registry reg, string projectId, out MicdnProj
   if (!store.fetch(reg.find("projects"), projectId, Query.init, projectDoc))
     return false;
 
-  MicdnState state;
-  if (!loadMicdnState(store, reg, projectId, state))
-    return false;
+  auto catalog = loadAll(store, reg.find("cdn-components"));
+  Json[string] catalogById;
+  foreach (ref component; catalog) {
+    auto id = jsonText(jsonGet(component, "id"));
+    if (id.length > 0)
+      catalogById[id] = component;
+  }
+
+  MicdnConfigRecord[] configs;
+  foreach (ref row; loadAll(store, reg.find("micdn-configs"), ["project": projectId]))
+    configs ~= configRecord(row, catalogById);
+  configs.sort!((a, b) => a.id < b.id);
 
   auto project = Json.emptyObject;
   auto projectKey = attributeText(projectDoc["data"], "key");
@@ -231,32 +249,64 @@ bool loadMicdnProject(Store store, Registry reg, string projectId, out MicdnProj
   project["keyMasked"] = Json(maskSecret(cleanKey));
   project["keySet"] = Json(cleanKey.length > 0);
 
-  view = MicdnProjectView(project, state, projectKey);
+  view = MicdnProjectView(project, configs, endpoints, catalog, projectKey);
   return true;
 }
 
-/// 读取配置、绑定和组件目录，供 XML 分发与页面聚合共用。
-bool loadMicdnState(Store store, Registry reg, string projectId, out MicdnState state) {
-  Json config;
-  readMicdnConfig(store, reg, projectId, config);
-
+/// 读取一份配置及其组件，供 XML 分发与页面聚合共用。
+bool loadMicdnState(Store store, Registry reg, string configId, out MicdnState state) {
+  Json configDoc;
+  if (!store.fetch(reg.find("micdn-configs"), configId, Query.init, configDoc))
+    return false;
   auto catalog = loadAll(store, reg.find("cdn-components"));
-  Json[string] byId;
+  Json[string] catalogById;
   foreach (ref component; catalog) {
     auto id = jsonText(jsonGet(component, "id"));
     if (id.length > 0)
-      byId[id] = component;
+      catalogById[id] = component;
   }
+  auto attrs = jsonGet(configDoc["data"], "attributes");
+  state = MicdnState(normalizeMicdnConfig(jsonGet(attrs, "config")),
+      boundComponents(jsonGet(attrs, "components"), catalogById), catalog);
+  return true;
+}
 
-  Json[] bindings;
-  Row projectMicdn;
-  if (store.fetchRaw(reg.find("project-micdn"), projectId, projectMicdn)) {
-    auto stored = rowGet(projectMicdn, "components");
-    if (stored.type == Json.Type.array)
-      bindings = stored.get!(Json[]);
+/// 按 Project 与配置 ID 读取一份配置；项目不匹配视为不存在。
+bool loadMicdnConfig(Store store, Registry reg, string projectId, string configId,
+    out MicdnConfigRecord record) {
+  Json configDoc;
+  if (!store.fetch(reg.find("micdn-configs"), configId, Query.init, configDoc))
+    return false;
+  if (relationshipId(configDoc["data"], "project") != projectId)
+    return false;
+  auto catalog = loadAll(store, reg.find("cdn-components"));
+  Json[string] catalogById;
+  foreach (ref component; catalog) {
+    auto id = jsonText(jsonGet(component, "id"));
+    if (id.length > 0)
+      catalogById[id] = component;
   }
+  record = configRecord(configDoc["data"], catalogById);
+  return true;
+}
 
+private MicdnConfigRecord configRecord(Json row, Json[string] catalogById) {
+  auto attrs = jsonGet(row, "attributes");
+  auto hosts = attributeStrings(row, "hosts");
+  hosts.sort!((a, b) => a < b);
+  MicdnConfigRecord record;
+  record.id = jsonText(jsonGet(row, "id"));
+  record.hosts = hosts;
+  record.endpointIds = attributeStrings(row, "endpointIds");
+  record.config = normalizeMicdnConfig(jsonGet(attrs, "config"));
+  record.components = boundComponents(jsonGet(attrs, "components"), catalogById);
+  return record;
+}
+
+private BoundComponent[] boundComponents(Json bindings, Json[string] byId) {
   BoundComponent[] components;
+  if (bindings.type != Json.Type.array)
+    return components;
   foreach (ref binding; bindings) {
     auto componentId = binding.type == Json.Type.string
         ? binding.get!string : firstText(binding, "componentId", "component");
@@ -275,10 +325,8 @@ bool loadMicdnState(Store store, Registry reg, string projectId, out MicdnState 
       throw new MicdnConfigException("component", "绑定的组件不存在: " ~ componentId);
     }
   }
-
   components.sort!((a, b) => a.mountName < b.mountName);
-  state = MicdnState(config, components, catalog);
-  return true;
+  return components;
 }
 
 /// 本地 micdn 的正式版默认上游；由 bashub 写入下发的 micdn.xml，不修改 micdn 代码。
@@ -293,9 +341,9 @@ immutable string[] defaultMicdnNpmRemotes = [
   "https://registry.npmjs.org"
 ];
 
-/// Project 的本地 micdn 节点基地址（`http://host:port`），用于下发给 bas 节点的 repo。
-/// 没有 `servers[].host` 时返回空，表示 server.xml 不生成 repo 元素。
-string[] micdnServerBases(Json config) {
+/// 一份配置的本地 micdn 节点基地址（`http://host:port`），用于下发给 bas 节点的 repo。
+/// 没有 hosts 时返回空，表示 server.xml 不为这份配置生成 repo 元素。
+string[] micdnServerBases(Json config, string[] hosts) {
   auto listen = field(config, "listen");
   if (listen.length == 0)
     listen = "0.0.0.0:8888";
@@ -305,14 +353,11 @@ string[] micdnServerBases(Json config) {
     port = "8888";
 
   string[] bases;
-  auto servers = jsonGet(config, "servers");
-  if (servers.type != Json.Type.array)
-    return bases;
-  foreach (ref server; servers) {
-    auto host = field(server, "host").strip;
-    if (host.length == 0 || host == "0.0.0.0" || host == "::")
+  foreach (host; hosts) {
+    auto value = host.strip;
+    if (value.length == 0 || value == "0.0.0.0" || value == "::")
       continue;
-    auto urlHost = host.canFind(':') ? "[" ~ host ~ "]" : host;
+    auto urlHost = value.canFind(':') ? "[" ~ value ~ "]" : value;
     auto base = "http://" ~ urlHost ~ ":" ~ port;
     if (!bases.canFind(base))
       bases ~= base;
@@ -320,18 +365,19 @@ string[] micdnServerBases(Json config) {
   return bases;
 }
 
-/// 确保 Project 有 micdn 下载 key；空 key 时生成 `qualifiedName.随机串` 并持久化。
-/// 同一 Project 的所有 micdn 节点共用这一个 key。
-string ensureMicdnDownloadKey(Store store, Registry reg, string projectId, string qualifiedName) {
+/// 确保一份配置有 micdn 下载 key；空 key 时生成 `qualifiedName.随机串` 并持久化。
+/// 每份配置有自己的 key，server.xml 按节点顺序重复对应 key。
+string ensureMicdnDownloadKey(Store store, Registry reg, string configId, string qualifiedName) {
   Json config;
-  readMicdnConfig(store, reg, projectId, config);
+  if (!readMicdnConfig(store, reg, configId, config))
+    throw new MicdnConfigException("config", "Micdn 配置不存在: " ~ configId);
   auto key = field(jsonGet(config, "auth"), "downloadKey").strip;
   if (key.length > 0)
     return key;
 
   auto prefix = qualifiedName.strip;
   if (prefix.length == 0)
-    prefix = projectId;
+    prefix = configId;
   auto random = randomUUID().toString.replace("-", "");
   if (random.length > 16)
     random = random[0 .. 16];
@@ -339,30 +385,30 @@ string ensureMicdnDownloadKey(Store store, Registry reg, string projectId, strin
   auto auth = jsonGet(config, "auth");
   auth["downloadKey"] = Json(key);
   config["auth"] = auth;
-  store.transaction({
-    Row values;
-    values["config"] = config;
-    store.upsertColumns(reg.find("project-micdn"), projectId, values);
-  });
+  Row values;
+  values["config"] = config;
+  store.updateColumns(reg.find("micdn-configs"), configId, values);
   return key;
 }
 
-/// Project 的 micdn 下载凭证（`<auth download-key>`）；未配置或读取失败时为空。
-string micdnDownloadKey(Store store, Registry reg, string projectId) {
+/// 一份配置的 micdn 下载凭证（`<auth download-key>`）；未配置或读取失败时为空。
+string micdnDownloadKey(Store store, Registry reg, string configId) {
   Json config;
-  readMicdnConfig(store, reg, projectId, config);
+  if (!readMicdnConfig(store, reg, configId, config))
+    return "";
   auto auth = jsonGet(config, "auth");
   return field(auth, "downloadKey").strip;
 }
 
-/// 只读取并归一 Micdn 配置，不加载组件与绑定。配置行缺失时返回缺省配置。
-void readMicdnConfig(Store store, Registry reg, string projectId, out Json config) {
+/// 只读取并归一一份 Micdn 配置，不加载组件与绑定。配置不存在返回 false。
+bool readMicdnConfig(Store store, Registry reg, string configId, out Json config) {
   config = defaultMicdnConfig();
   Json configDoc;
-  if (store.fetch(reg.find("project-micdn"), projectId, Query.init, configDoc)) {
-    auto attrs = jsonGet(jsonGet(configDoc, "data"), "attributes");
-    config = normalizeMicdnConfig(jsonGet(attrs, "config"));
-  }
+  if (!store.fetch(reg.find("micdn-configs"), configId, Query.init, configDoc))
+    return false;
+  auto attrs = jsonGet(jsonGet(configDoc, "data"), "attributes");
+  config = normalizeMicdnConfig(jsonGet(attrs, "config"));
+  return true;
 }
 
 /// 渲染 Project 的 micdn.xml；`projectQualifiedName` / `projectKey` 用于生成唯一的 blob bucket。
@@ -570,99 +616,238 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
   return xml.data;
 }
 
-/// 页面聚合：配置（脱敏）、绑定、组件目录和预览 XML。
+/// 页面聚合：每份配置（脱敏）、绑定、endpoint 与预览 XML，组件目录只返回一次。
 Json micdnProjectDocument(const MicdnProjectView view, string remoteUrl = "",
     string upstreamDevToken = "", string upstreamSnapshotToken = "") {
   auto doc = Json.emptyObject;
   doc["project"] = view.project;
-  doc["config"] = sanitizeConfig(view.state.config);
 
-  Json[] bindings;
-  foreach (ref component; view.state.components) {
+  Json[] configs;
+  foreach (ref record; view.configs) {
     auto item = Json.emptyObject;
-    item["id"] = Json(component.bindingId);
-    item["componentId"] = Json(component.componentId);
-    item["kind"] = Json(component.kind);
-    item["name"] = Json(component.name);
-    item["mountName"] = Json(component.mountName);
-    item["spec"] = component.spec;
-    bindings ~= item;
+    item["id"] = Json(record.id);
+    Json[] hosts;
+    foreach (host; record.hosts)
+      hosts ~= Json(host);
+    item["hosts"] = Json(hosts);
+    Json[] endpointIds;
+    foreach (endpointId; record.endpointIds)
+      endpointIds ~= Json(endpointId);
+    item["endpointIds"] = Json(endpointIds);
+
+    Json[] endpoints;
+    foreach (ref endpoint; view.endpoints) {
+      auto id = jsonText(jsonGet(endpoint, "id"));
+      if (!record.endpointIds.canFind(id))
+        continue;
+      auto summary = Json.emptyObject;
+      summary["id"] = Json(id);
+      summary["name"] = Json(attributeText(endpoint, "name"));
+      summary["domain"] = Json(attributeText(endpoint, "domain"));
+      summary["ips"] = Json(attributeText(endpoint, "ips"));
+      endpoints ~= summary;
+    }
+    item["endpoints"] = Json(endpoints);
+    item["config"] = sanitizeConfig(record.config);
+
+    Json[] bindings;
+    foreach (ref component; record.components) {
+      auto binding = Json.emptyObject;
+      binding["id"] = Json(component.bindingId);
+      binding["componentId"] = Json(component.componentId);
+      binding["kind"] = Json(component.kind);
+      binding["name"] = Json(component.name);
+      binding["mountName"] = Json(component.mountName);
+      binding["spec"] = component.spec;
+      bindings ~= binding;
+    }
+    item["bindings"] = Json(bindings);
+
+    auto projectName = jsonText(view.project["qualifiedName"]);
+    item["xml"] = Json(renderMicdnXml(record.config, record.components, projectName, view.projectKey,
+        true, remoteUrl, upstreamDevToken, upstreamSnapshotToken));
+    configs ~= item;
   }
-  doc["bindings"] = Json(bindings);
+  doc["configs"] = Json(configs);
 
   Json[] catalog;
-  foreach (ref resource; view.state.catalog)
+  foreach (ref resource; view.catalog)
     catalog ~= plainComponent(resource);
   doc["components"] = Json(catalog);
-  auto projectName = jsonText(view.project["qualifiedName"]);
-  doc["xml"] = Json(renderMicdnXml(view.state.config, view.state.components, projectName, view.projectKey,
-      true, remoteUrl, upstreamDevToken, upstreamSnapshotToken));
   return doc;
 }
 
-/// 保存整份 Project 配置。`bindings` 缺省时沿用当前绑定。
-void saveMicdnProject(Store store, Registry reg, string projectId, Json body) {
+/// 新建一份空配置；hosts 与 endpoint 在编辑页保存时补齐。
+string createMicdnConfig(Store store, Registry reg, string projectId, Json body) {
   Json project;
   if (!store.fetch(reg.find("projects"), projectId, Query.init, project))
     throw new MicdnConfigException("project", "Project 不存在: " ~ projectId);
 
-  MicdnState oldState;
-  if (!loadMicdnState(store, reg, projectId, oldState))
+  auto rawConfig = jsonGet(body, "config");
+  auto config = normalizeMicdnConfig(rawConfig.type == Json.Type.object ? rawConfig : Json.emptyObject);
+  validateMicdnConfig(config);
+  validateBlobIdentity(attributeText(project["data"], "qualifiedName"), attributeText(project["data"], "key"));
+
+  Row values;
+  values["project"] = Json(projectId);
+  values["hosts"] = Json.emptyArray;
+  values["endpoint_ids"] = Json.emptyArray;
+  values["config"] = config;
+  values["components"] = Json.emptyArray;
+  return store.insertColumns(reg.find("micdn-configs"), values);
+}
+
+/// 保存一份配置。hosts 与 endpointIds 必须显式给出；空数组会在校验阶段被拒绝。
+void saveMicdnConfig(Store store, Registry reg, string projectId, string configId, Json body) {
+  Json project;
+  if (!store.fetch(reg.find("projects"), projectId, Query.init, project))
     throw new MicdnConfigException("project", "Project 不存在: " ~ projectId);
+
+  MicdnConfigRecord old;
+  if (!loadMicdnConfig(store, reg, projectId, configId, old))
+    throw new MicdnConfigException("config", "Micdn 配置不存在: " ~ configId);
 
   auto rawConfig = jsonGet(body, "config");
   if (rawConfig.type != Json.Type.object)
     throw new MicdnConfigException("config", "缺少 config 对象");
-  auto config = normalizeMicdnConfig(mergeMicdnSecrets(rawConfig, oldState.config));
+  auto config = normalizeMicdnConfig(mergeMicdnSecrets(rawConfig, old.config));
   validateMicdnConfig(config);
   validateBlobIdentity(attributeText(project["data"], "qualifiedName"), attributeText(project["data"], "key"));
 
-  Json[string] catalogById;
-  foreach (ref component; oldState.catalog) {
+  auto catalog = loadAll(store, reg.find("cdn-components"));
+  auto desired = jsonGet(body, "bindings").type == Json.Type.undefined
+      ? old.components : parseBindings(jsonGet(body, "bindings"), catalog);
+
+  auto hosts = normalizeHosts(jsonGet(body, "hosts"), "hosts");
+  auto endpointIds = normalizeEndpointIds(jsonGet(body, "endpointIds"), "endpointIds");
+  validateBindings(store, reg, projectId, configId, hosts, endpointIds);
+
+  Row values;
+  values["hosts"] = stringArrayJson(hosts);
+  values["endpoint_ids"] = stringArrayJson(endpointIds);
+  values["config"] = config;
+  Json[] registered;
+  foreach (ref component; desired)
+    registered ~= Json(component.componentId);
+  values["components"] = Json(registered);
+  store.updateColumns(reg.find("micdn-configs"), configId, values);
+}
+
+/// 删除一份配置；endpoint 本身保留，只是不再暴露 micdn。
+bool deleteMicdnConfig(Store store, Registry reg, string projectId, string configId) {
+  MicdnConfigRecord record;
+  if (!loadMicdnConfig(store, reg, projectId, configId, record))
+    return false;
+  return store.removeColumns(reg.find("micdn-configs"), configId);
+}
+
+/// 解析并校验组件绑定；与保存同一套规则，供新建/更新复用。
+private BoundComponent[] parseBindings(Json rawBindings, Json[] catalog) {
+  if (rawBindings.type != Json.Type.array)
+    throw new MicdnConfigException("bindings", "bindings 必须是数组");
+  Json[string] byId;
+  foreach (ref component; catalog) {
     auto id = jsonText(jsonGet(component, "id"));
     if (id.length > 0)
-      catalogById[id] = component;
+      byId[id] = component;
   }
-
   BoundComponent[] desired;
-  auto rawBindings = jsonGet(body, "bindings");
-  if (rawBindings.type == Json.Type.undefined) {
-    desired = oldState.components;
-  } else {
-    if (rawBindings.type != Json.Type.array)
-      throw new MicdnConfigException("bindings", "bindings 必须是数组");
-    bool[string] componentIds;
-    foreach (ref item; rawBindings) {
-      auto componentId = firstText(item, "componentId", "component");
-      if (componentId.length == 0)
-        throw new MicdnConfigException("bindings.componentId", "绑定缺少 componentId");
-      if (componentId in componentIds)
-        throw new MicdnConfigException("bindings.componentId", "组件重复绑定: " ~ componentId);
-      componentIds[componentId] = true;
-      auto found = componentId in catalogById;
-      if (found is null)
-        throw new MicdnConfigException("bindings.componentId", "组件不存在: " ~ componentId);
-      auto kind = attributeText(*found, "kind");
-      auto mountName = attributeText(*found, "mountName");
-      if (mountName.length == 0)
-        throw new MicdnConfigException("bindings.componentId", "组件缺少挂载名: " ~ componentId);
-      validateMountName(kind, mountName);
-      auto spec = normalizeComponentSpec(kind, jsonGet(jsonGet(*found, "attributes"), "spec"));
-      desired ~= BoundComponent("", componentId, kind, attributeText(*found, "name"),
-          mountName, spec);
-    }
+  bool[string] componentIds;
+  foreach (ref item; rawBindings) {
+    auto componentId = firstText(item, "componentId", "component");
+    if (componentId.length == 0)
+      throw new MicdnConfigException("bindings.componentId", "绑定缺少 componentId");
+    if (componentId in componentIds)
+      throw new MicdnConfigException("bindings.componentId", "组件重复绑定: " ~ componentId);
+    componentIds[componentId] = true;
+    auto found = componentId in byId;
+    if (found is null)
+      throw new MicdnConfigException("bindings.componentId", "组件不存在: " ~ componentId);
+    auto kind = attributeText(*found, "kind");
+    auto mountName = attributeText(*found, "mountName");
+    if (mountName.length == 0)
+      throw new MicdnConfigException("bindings.componentId", "组件缺少挂载名: " ~ componentId);
+    validateMountName(kind, mountName);
+    auto spec = normalizeComponentSpec(kind, jsonGet(jsonGet(*found, "attributes"), "spec"));
+    desired ~= BoundComponent("", componentId, kind, attributeText(*found, "name"),
+        mountName, spec);
   }
   desired.sort!((a, b) => a.mountName < b.mountName);
+  return desired;
+}
 
-  store.transaction({
-    Row configValues;
-    configValues["config"] = config;
-    Json[] registered;
-    foreach (ref component; desired)
-      registered ~= Json(component.componentId);
-    configValues["components"] = Json(registered);
-    store.upsertColumns(reg.find("project-micdn"), projectId, configValues);
-  });
+private string normalizeHost(string text, string fieldName) {
+  auto value = text.strip;
+  if (value.length == 0)
+    throw new MicdnConfigException(fieldName, "host 不能为空");
+  if (value == "0.0.0.0" || value == "*" || value == "::" || value.indexOf("/") >= 0
+      || value.indexOf(" ") >= 0 || value.indexOf("\t") >= 0)
+    throw new MicdnConfigException(fieldName, "host 必须是节点可达地址，不能是通配地址或包含端口/路径");
+  if (value.startsWith("[") || value.endsWith("]"))
+    throw new MicdnConfigException(fieldName, "host 不需要方括号，IPv6 直接写地址");
+  auto firstColon = value.indexOf(':');
+  if (firstColon >= 0 && firstColon == value.lastIndexOf(':'))
+    throw new MicdnConfigException(fieldName, "host 只写节点地址，端口统一取 micdn.listen");
+  return value;
+}
+
+private string[] normalizeHosts(Json raw, string fieldName) {
+  if (raw.type != Json.Type.array)
+    throw new MicdnConfigException(fieldName, "hosts 必须是数组");
+  string[] hosts;
+  foreach (size_t i, ref item; raw) {
+    auto value = normalizeHost(jsonText(item), fieldName ~ "[" ~ i.to!string ~ "]");
+    if (hosts.canFind(value))
+      throw new MicdnConfigException(fieldName, "host 重复: " ~ value);
+    hosts ~= value;
+  }
+  hosts.sort!((a, b) => a < b);
+  return hosts;
+}
+
+private string[] normalizeEndpointIds(Json raw, string fieldName) {
+  if (raw.type != Json.Type.array)
+    throw new MicdnConfigException(fieldName, "endpointIds 必须是数组");
+  string[] ids;
+  foreach (size_t i, ref item; raw) {
+    auto value = jsonText(item).strip;
+    if (value.length == 0)
+      throw new MicdnConfigException(fieldName ~ "[" ~ i.to!string ~ "]", "endpoint ID 不能为空");
+    if (ids.canFind(value))
+      throw new MicdnConfigException(fieldName, "endpoint 重复绑定: " ~ value);
+    ids ~= value;
+  }
+  return ids;
+}
+
+private void validateBindings(Store store, Registry reg, string projectId, string configId,
+    string[] hosts, string[] endpointIds) {
+  if (hosts.length == 0)
+    throw new MicdnConfigException("hosts", "至少登记一个 Micdn 节点 IP");
+  if (endpointIds.length == 0)
+    throw new MicdnConfigException("endpointIds", "至少绑定一个 endpoint");
+
+  Json[string] projectEndpoints;
+  foreach (ref endpoint; loadAll(store, reg.find("endpoints"), ["project": projectId]))
+    projectEndpoints[jsonText(jsonGet(endpoint, "id"))] = endpoint;
+  foreach (endpointId; endpointIds) {
+    if (endpointId !in projectEndpoints)
+      throw new MicdnConfigException("endpointIds", "endpoint 不属于当前 Project: " ~ endpointId);
+  }
+
+  foreach (ref other; loadAll(store, reg.find("micdn-configs"), ["project": projectId])) {
+    auto otherId = jsonText(jsonGet(other, "id"));
+    if (otherId == configId)
+      continue;
+    foreach (host; attributeStrings(other, "hosts")) {
+      if (hosts.canFind(host))
+        throw new MicdnConfigException("hosts", "节点 IP 已被配置 " ~ otherId ~ " 使用: " ~ host);
+    }
+    foreach (endpointId; attributeStrings(other, "endpointIds")) {
+      if (endpointIds.canFind(endpointId))
+        throw new MicdnConfigException("endpointIds", "endpoint 已被配置 " ~ otherId ~ " 使用: " ~ endpointId);
+    }
+  }
 }
 
 /// 组件的 JSON:API 文档 → 页面使用的扁平静态对象。
@@ -741,50 +926,6 @@ private void normalizeBlob(Json source, ref Json result) {
   target["maxSize"] = Json(maxSize.length > 0 ? maxSize : "100M");
   result["blob"] = target;
 }
-
-/// Micdn 部署节点只服务配置分发，不写进 micdn.xml。每个节点登记自己的
-/// 可达地址（host），代理端口统一取 micdn.listen。
-private void normalizeServers(Json source, ref Json result) {
-  auto raw = jsonGet(source, "servers");
-  if (raw.type == Json.Type.undefined || raw.type == Json.Type.null_) {
-    result["servers"] = Json.emptyArray;
-    return;
-  }
-  if (raw.type != Json.Type.array)
-    throw new MicdnConfigException("servers", "servers 必须是数组");
-
-  bool[string] hosts;
-  Json[] servers;
-  foreach (size_t i, ref item; raw) {
-    auto fieldName = "servers[" ~ i.to!string ~ "]";
-    if (item.type != Json.Type.object)
-      throw new MicdnConfigException(fieldName, "服务器必须是对象");
-    auto host = normalizeHost(field(item, "host"), fieldName ~ ".host");
-    if (host in hosts)
-      throw new MicdnConfigException(fieldName ~ ".host", "host 重复: " ~ host);
-    hosts[host] = true;
-    // 服务器只需要节点地址；名称不参与 micdn.xml 或代理语义。
-    servers ~= Json(["host": Json(host)]);
-  }
-  sort!((a, b) => field(a, "host") < field(b, "host"))(servers);
-  result["servers"] = Json(servers);
-}
-
-private string normalizeHost(string text, string fieldName) {
-  auto value = text.strip;
-  if (value.length == 0)
-    throw new MicdnConfigException(fieldName, "host 不能为空");
-  if (value == "0.0.0.0" || value == "*" || value == "::" || value.indexOf("/") >= 0
-      || value.indexOf(" ") >= 0 || value.indexOf("\t") >= 0)
-    throw new MicdnConfigException(fieldName, "host 必须是节点可达地址，不能是通配地址或包含端口/路径");
-  if (value.startsWith("[") || value.endsWith("]"))
-    throw new MicdnConfigException(fieldName, "host 不需要方括号，IPv6 直接写地址");
-  auto firstColon = value.indexOf(':');
-  if (firstColon >= 0 && firstColon == value.lastIndexOf(':'))
-    throw new MicdnConfigException(fieldName, "host 只写节点地址，端口统一取 micdn.listen");
-  return value;
-}
-
 
 private Json normalizeSource(Json source, string fieldName) {
   if (source.type != Json.Type.object)

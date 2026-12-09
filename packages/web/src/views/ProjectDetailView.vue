@@ -112,6 +112,8 @@
                 <div class="stat"><span>应用</span><strong>{{ enabledWebapps.length }}</strong></div>
                 <div class="stat"><span>在线节点</span><strong>{{ onlineAgents.length }}</strong></div>
                 <div class="stat"><span>运行实例</span><strong>{{ runningInstanceCount }}</strong></div>
+                <div class="stat"><span>Micdn 配置</span><strong>{{ micdn?.configs.length ?? 0 }}</strong></div>
+                <div class="stat"><span>Micdn 节点</span><strong>{{ micdnServers.length }}</strong></div>
                 <div class="stat">
                   <span>配置待生效</span>
                   <strong :class="{ 'text-warning': deployPendingCount > 0 }">{{ deployPendingCount }}</strong>
@@ -396,7 +398,7 @@
               <header class="detail-card__head">
                 <div>
                   <h4>Micdn 运行配置</h4>
-                  <p>Project 是 micdn 配置与组件绑定的中心。</p>
+                  <p>每份 Micdn 配置按节点 IP 定义，并绑定一个或多个 endpoint。</p>
                 </div>
                 <div class="detail-card__actions">
                   <t-button
@@ -414,10 +416,10 @@
               </header>
               <p v-if="warnings.micdn" class="load-error">{{ warnings.micdn }}</p>
               <div v-else-if="micdn" class="fact-grid">
-                <div class="fact"><span>监听地址</span><strong>{{ micdn.config.listen || '—' }}</strong></div>
-                <div class="fact"><span>Home</span><strong>~</strong></div>
-                <div class="fact"><span>日志</span><strong>/var/log/micdn/micdn.log · info</strong></div>
-                <div class="fact"><span>Micdn 服务器</span><strong>{{ micdnServers.length }}</strong></div>
+                <div class="fact"><span>配置数量</span><strong>{{ micdn.configs.length }}</strong></div>
+                <div class="fact"><span>监听地址</span><strong>{{ micdnListenText }}</strong></div>
+                <div class="fact"><span>Home / 日志</span><strong>~ · /var/log/micdn/micdn.log</strong></div>
+                <div class="fact"><span>Micdn 节点</span><strong>{{ micdnServers.length }}</strong></div>
                 <div class="fact"><span>Static 绑定</span><strong>{{ staticBindings.length }}</strong></div>
                 <div class="fact"><span>WWW 绑定</span><strong>{{ wwwBindings.length }}</strong></div>
               </div>
@@ -491,16 +493,17 @@
               <header class="detail-card__head">
                 <div>
                   <h4>Micdn 节点</h4>
-                  <p>这些节点地址用于生成 Micdn 代理后端。</p>
+                  <p>节点所属配置及该配置暴露的 endpoint。</p>
                 </div>
               </header>
               <table v-if="micdnServers.length > 0" class="detail-table">
                 <thead>
-                  <tr><th>节点 IP</th></tr>
+                  <tr><th>节点 IP</th><th>Endpoint</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="server in micdnServers" :key="server.host">
                     <td><code>{{ server.host }}</code></td>
+                    <td>{{ server.endpoints || '—' }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -866,9 +869,20 @@ function webappEnabled(webapp: ResourceRow): boolean {
 }
 const staticBindings = computed(() => bindingsOf('static_bundle'))
 const wwwBindings = computed(() => bindingsOf('www_doc'))
-const micdnServers = computed(() =>
-  [...(micdn.value?.config.servers ?? [])].sort((a, b) => a.host.localeCompare(b.host)),
-)
+const micdnListenText = computed(() => {
+  const listens = [...new Set((micdn.value?.configs ?? []).map((entry) => entry.config.listen).filter(Boolean))]
+  return listens.length > 0 ? listens.join(' / ') : '—'
+})
+const micdnServers = computed(() => {
+  const byHost = new Map<string, { host: string; endpoints: string }>()
+  for (const entry of micdn.value?.configs ?? []) {
+    for (const host of entry.hosts) {
+      if (!byHost.has(host))
+        byHost.set(host, { host, endpoints: entry.endpoints.map((endpoint) => endpoint.name).join(', ') })
+    }
+  }
+  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host))
+})
 const warningList = computed(() => Object.values(warnings).filter(Boolean))
 const activeSectionMeta = computed(() => sectionItems.find((item) => item.key === activeSection.value))
 
@@ -962,9 +976,14 @@ function webappTitle(webapp: ResourceRow): string {
 }
 
 function bindingsOf(kind: 'static_bundle' | 'www_doc'): MicdnBinding[] {
-  return (micdn.value?.bindings ?? [])
-    .filter((binding) => binding.kind === kind)
-    .sort((a, b) => a.mountName.localeCompare(b.mountName))
+  const byComponent = new Map<string, MicdnBinding>()
+  for (const entry of micdn.value?.configs ?? []) {
+    for (const binding of entry.bindings) {
+      if (binding.kind === kind && !byComponent.has(binding.componentId))
+        byComponent.set(binding.componentId, binding)
+    }
+  }
+  return [...byComponent.values()].sort((a, b) => a.mountName.localeCompare(b.mountName))
 }
 
 function instancesOf(agent: AgentStatus): AgentInstance[] {

@@ -62,10 +62,6 @@ export interface MicdnAuthConfig {
   downloadKeySet?: boolean
 }
 
-export interface MicdnServer {
-  host: string
-}
-
 export interface MicdnConfig {
   listen: string
   maven: MicdnRepoConfig
@@ -75,7 +71,6 @@ export interface MicdnConfig {
   static: Record<string, never>
   www: Record<string, never>
   blob: { maxSize: string }
-  servers: MicdnServer[]
 }
 
 export interface MicdnBinding {
@@ -101,12 +96,34 @@ export interface MicdnProjectSummary {
   keySet: boolean
 }
 
-export interface MicdnProjectDocument {
-  project: MicdnProjectSummary
+export interface MicdnEndpointSummary {
+  id: string
+  name: string
+  domain: string
+  ips: string
+}
+
+export interface MicdnConfigEntry {
+  id: string
+  hosts: string[]
+  endpointIds: string[]
+  endpoints: MicdnEndpointSummary[]
   config: MicdnConfig
   bindings: MicdnBinding[]
-  components: CdnComponent[]
   xml: string
+}
+
+export interface MicdnConfigInput {
+  hosts: string[]
+  endpointIds: string[]
+  config: MicdnConfig
+  bindings: MicdnBindingInput[]
+}
+
+export interface MicdnProjectDocument {
+  project: MicdnProjectSummary
+  configs: MicdnConfigEntry[]
+  components: CdnComponent[]
 }
 
 export interface CdnComponentInput {
@@ -127,7 +144,6 @@ export function defaultMicdnConfig(): MicdnConfig {
     static: {},
     www: {},
     blob: { maxSize: '100M' },
-    servers: [],
   }
 }
 
@@ -135,16 +151,28 @@ export function getMicdnProject(projectId: string): Promise<MicdnProjectDocument
   return apiClient.getPlain<MicdnProjectDocument>(apiPath('micdn', `/projects/${encodeURIComponent(projectId)}`))
 }
 
-export async function saveMicdnProject(
+export async function createMicdnConfig(projectId: string): Promise<MicdnProjectDocument> {
+  return apiClient.post<unknown>(
+    apiPath('micdn', `/projects/${encodeURIComponent(projectId)}/configs`),
+    { config: defaultMicdnConfig() },
+  ) as unknown as Promise<MicdnProjectDocument>
+}
+
+export async function saveMicdnConfig(
   projectId: string,
-  config: MicdnConfig,
-  bindings: MicdnBindingInput[],
+  configId: string,
+  input: MicdnConfigInput,
 ): Promise<MicdnProjectDocument> {
-  const document = await apiClient.patch<unknown>(
-    apiPath('micdn', `/projects/${encodeURIComponent(projectId)}`),
-    { config, bindings },
+  return apiClient.patch<unknown>(
+    apiPath('micdn', `/projects/${encodeURIComponent(projectId)}/configs/${encodeURIComponent(configId)}`),
+    input,
+  ) as unknown as Promise<MicdnProjectDocument>
+}
+
+export async function deleteMicdnConfig(projectId: string, configId: string): Promise<void> {
+  await apiClient.delete(
+    apiPath('micdn', `/projects/${encodeURIComponent(projectId)}/configs/${encodeURIComponent(configId)}`),
   )
-  return document as unknown as MicdnProjectDocument
 }
 
 export async function listCdnComponents(): Promise<CdnComponent[]> {
@@ -187,6 +215,16 @@ export async function reloadMicdnProject(projectId: string): Promise<MicdnReload
   return document.data || []
 }
 
-export function micdnXmlUrl(projectId: string): string {
-  return apiClient.resolveUrl(apiPath('micdn', `/projects/${encodeURIComponent(projectId)}/micdn.xml`))
+export async function reloadMicdnConfig(projectId: string, configId: string): Promise<MicdnReloadResult[]> {
+  const document = (await apiClient.post(
+    apiPath('micdn',
+      `/projects/${encodeURIComponent(projectId)}/configs/${encodeURIComponent(configId)}/reload`),
+    {},
+  )) as { data?: MicdnReloadResult[] }
+  return document.data || []
+}
+
+export function micdnXmlUrl(projectId: string, configId: string): string {
+  return apiClient.resolveUrl(apiPath('micdn',
+    `/projects/${encodeURIComponent(projectId)}/configs/${encodeURIComponent(configId)}/micdn.xml`))
 }

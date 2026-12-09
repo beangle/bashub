@@ -12,7 +12,7 @@ module bashub.project.proxy;
 /// 同一个 farm 内按 server 集合拆后端；多个 server 的集合命名为 `farm2`、`farm3`…。
 
 import bashub.project.distribution : ProjectData, loadProjectData;
-import bashub.project.micdnconfig : MicdnProjectView, loadMicdnProject;
+import bashub.project.micdnconfig : MicdnConfigRecord, MicdnProjectView, loadMicdnProject;
 import bashub.project.resolver : ProjectContext;
 
 import beangle.data.resource : Registry;
@@ -122,13 +122,11 @@ private bool flag(Json obj, string key, bool fallback) {
   return value.type == Json.Type.bool_ ? value.get!bool : fallback;
 }
 
-/// 把 Project 的 micdn 服务追加为所有 endpoint 共享的代理路径。
-private void attachMicdn(ref ProxyModel model, const MicdnProjectView view) {
-  auto config = view.state.config;
-  auto servers = objGet(config, "servers");
-  if (servers.type != Json.Type.array || servers.length == 0)
+/// 把 endpoint 所属 MicdnConfig 的能力追加为该 endpoint 的代理路径。
+private void attachMicdn(ref ProxyModel model, const MicdnConfigRecord record) {
+  if (record.hosts.length == 0)
     return;
-  auto listen = field(config, "listen");
+  auto listen = field(record.config, "listen");
   auto colon = listen.lastIndexOf(':');
   if (colon <= 0 || colon + 1 >= listen.length)
     return;
@@ -138,12 +136,8 @@ private void attachMicdn(ref ProxyModel model, const MicdnProjectView view) {
   catch (Exception)
     return;
   ProxyServer[] targets;
-  foreach (ref item; servers) {
-    auto host = field(item, "host").strip;
-    if (host.length == 0)
-      continue;
+  foreach (host; record.hosts) {
     ProxyServer target;
-    target.name = field(item, "name");
     target.ip = host;
     target.port = port;
     targets ~= target;
@@ -156,7 +150,7 @@ private void attachMicdn(ref ProxyModel model, const MicdnProjectView view) {
   model.micdnBackend = backend;
 
   bool staticBound, wwwBound;
-  foreach (ref component; view.state.components) {
+  foreach (ref component; record.components) {
     if (component.kind == "static_bundle")
       staticBound = true;
     else if (component.kind == "www_doc") {
@@ -170,18 +164,14 @@ private void attachMicdn(ref ProxyModel model, const MicdnProjectView view) {
       }
     }
   }
+  // 同一份配置的能力固定暴露到它绑定的所有 endpoint；路径只由配置内容决定。
   if (staticBound)
     model.micdnPaths ~= "/asset";
   if (wwwBound)
     model.micdnPaths ~= "/www";
-  // maven/npm/native 在 micdn 配置中固定启用；代理路径必须始终包含。
-  model.micdnPaths ~= "/maven";
-  model.micdnPaths ~= "/npm";
-  model.micdnPaths ~= "/native";
-  // blob/static 由 micdn 提供；/std/spa 不是固定 micdn 路径，来自 webapp 或 www mount。
-  model.micdnPaths ~= "/blob";
-  model.micdnPaths ~= "/static";
-
+  foreach (path; ["/maven", "/npm", "/native", "/blob", "/static"])
+    if (!model.micdnPaths.canFind(path))
+      model.micdnPaths ~= path;
 }
 
 /// 渲染项目代理；未指定 endpoint 时使用 default，否则第一个 endpoint。
@@ -209,9 +199,22 @@ private ProxyModel proxyModelForEndpoint(Store store, Registry reg, const Projec
   auto model = buildProxyModel(data, wanted);
   model.certificateDir = certificateDir.length ? certificateDir : defaultCertificateDir();
   model.routeMap = routeMap.length ? routeMap : "/etc/haproxy/bas-routes.map";
+  string endpointId;
+  foreach (endpoint; data.endpoints) {
+    if (attributeText(endpoint, "name") == model.endpointName) {
+      endpointId = jsonText(endpoint["id"]);
+      break;
+    }
+  }
   MicdnProjectView micdn;
-  if (loadMicdnProject(store, reg, context.id, micdn))
-    attachMicdn(model, micdn);
+  if (endpointId.length > 0 && loadMicdnProject(store, reg, context.id, micdn)) {
+    foreach (ref record; micdn.configs) {
+      if (record.endpointIds.canFind(endpointId)) {
+        attachMicdn(model, record);
+        break;
+      }
+    }
+  }
   return model;
 }
 
