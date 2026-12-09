@@ -12,7 +12,8 @@ module bashub.project.proxy;
 /// 同一个 farm 内按 server 集合拆后端；多个 server 的集合命名为 `farm2`、`farm3`…。
 
 import bashub.project.distribution : ProjectData, loadProjectData;
-import bashub.project.micdnconfig : MicdnConfigRecord, MicdnProjectView, loadMicdnProject;
+import bashub.project.micdnconfig : MicdnConfigRecord, MicdnProjectView, composeMicdnConfig,
+  loadMicdnProject, micdnCapability, micdnRepoCapabilities;
 import bashub.project.resolver : ProjectContext;
 
 import beangle.data.resource : Registry;
@@ -123,10 +124,12 @@ private bool flag(Json obj, string key, bool fallback) {
 }
 
 /// 把 endpoint 所属 MicdnConfig 的能力追加为该 endpoint 的代理路径。
-private void attachMicdn(ref ProxyModel model, const MicdnConfigRecord record) {
+/// `blobEnabled` 表示整 Project 是否有 Blob（项目有 key 才有 bucket）。
+private void attachMicdn(ref ProxyModel model, const MicdnConfigRecord record, Json config,
+    bool blobEnabled) {
   if (record.hosts.length == 0)
     return;
-  auto listen = field(record.config, "listen");
+  auto listen = field(config, "listen");
   auto colon = listen.lastIndexOf(':');
   if (colon <= 0 || colon + 1 >= listen.length)
     return;
@@ -149,13 +152,21 @@ private void attachMicdn(ref ProxyModel model, const MicdnConfigRecord record) {
   backend.servers = targets;
   model.micdnBackend = backend;
 
-  bool staticBound, wwwBound;
+  // 仓库与 Blob 能力在项目级；static/www 由本配置绑定的组件决定。
+  bool staticBound;
+  bool wwwBound;
+  string[] paths;
+  foreach (name; micdnRepoCapabilities)
+    if (micdnCapability(config, name))
+      paths ~= "/" ~ name;
+  if (blobEnabled)
+    paths ~= "/blob";
   foreach (ref component; record.components) {
     if (component.kind == "static_bundle")
       staticBound = true;
     else if (component.kind == "www_doc") {
-      wwwBound = true;
       // www doc 的 mountName 是 micdn 的对外路径（如 m/edu/learning），不是 webapp URL。
+      wwwBound = true;
       auto mount = component.mountName.strip;
       if (mount.length > 0) {
         auto path = mount.startsWith("/") ? mount : "/" ~ mount;
@@ -164,12 +175,14 @@ private void attachMicdn(ref ProxyModel model, const MicdnConfigRecord record) {
       }
     }
   }
-  // 同一份配置的能力固定暴露到它绑定的所有 endpoint；路径只由配置内容决定。
-  if (staticBound)
-    model.micdnPaths ~= "/asset";
+  // static bundle 除了固定的 /static，还按旧约定暴露 /asset。
+  if (staticBound) {
+    paths ~= "/static";
+    paths ~= "/asset";
+  }
   if (wwwBound)
-    model.micdnPaths ~= "/www";
-  foreach (path; ["/maven", "/npm", "/native", "/blob", "/static"])
+    paths ~= "/www";
+  foreach (path; paths)
     if (!model.micdnPaths.canFind(path))
       model.micdnPaths ~= path;
 }
@@ -210,7 +223,8 @@ private ProxyModel proxyModelForEndpoint(Store store, Registry reg, const Projec
   if (endpointId.length > 0 && loadMicdnProject(store, reg, context.id, micdn)) {
     foreach (ref record; micdn.configs) {
       if (record.endpointIds.canFind(endpointId)) {
-        attachMicdn(model, record);
+        attachMicdn(model, record, composeMicdnConfig(micdn.settings, record.config),
+            micdn.projectKey.strip.length > 0);
         break;
       }
     }

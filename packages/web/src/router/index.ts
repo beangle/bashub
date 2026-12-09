@@ -59,10 +59,17 @@ const detailRoutes = [
     component: () => import('@/views/ProjectDetailView.vue'),
     meta: { title: '配置详情' },
   },
+  // 旧地址默认进部署页；项目级设置在 /config。
+  { path: '/micdn/projects/:id', redirect: (to: { params: Record<string, string | string[]> }) => `/micdn/projects/${to.params.id}/deploy` },
   {
-    path: '/micdn/projects/:id',
-    component: () => import('@/views/MicdnProjectView.vue'),
+    path: '/micdn/projects/:id/config',
+    component: () => import('@/views/MicdnConfigView.vue'),
     meta: { title: 'Micdn 配置' },
+  },
+  {
+    path: '/micdn/projects/:id/deploy',
+    component: () => import('@/views/MicdnDeployView.vue'),
+    meta: { title: 'Micdn 部署' },
   },
   {
     path: '/micdn/components',

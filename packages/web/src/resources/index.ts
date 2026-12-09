@@ -105,7 +105,8 @@ export const resourceSchemas: ResourceSchema[] = [
     ],
     drawerLinks: [
       { label: '配置详情', to: resourceApiPath('/projects/{id}') },
-      { label: 'Micdn 配置', to: apiPath('micdn', '/projects/{id}') },
+      { label: 'Micdn 配置', to: apiPath('micdn', '/projects/{id}/config') },
+      { label: 'Micdn 部署', to: apiPath('micdn', '/projects/{id}/deploy') },
     ],
   },
   {

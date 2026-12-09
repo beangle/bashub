@@ -12,7 +12,8 @@ module bashub.project.server;
 /// 但输出结构保持一致。
 
 import bashub.project.distribution : ProjectData, artifactGav, loadProjectData, webappGav;
-import bashub.project.micdnconfig : MicdnProjectView, ensureMicdnDownloadKey, loadMicdnProject, micdnServerBases;
+import bashub.project.micdnconfig : MicdnProjectView, composeMicdnConfig, ensureMicdnDownloadKey,
+  loadMicdnProject, micdnCapability, micdnServerBases;
 import bashub.project.resolver : ProjectContext;
 
 import beangle.commons.xml : escapeXml;
@@ -103,41 +104,53 @@ string renderServerXml(Store store, Registry reg, const ProjectContext context,
   auto projectName = attributeText(context.data, "qualifiedName");
   if (projectName.length == 0)
     projectName = attributeText(context.data, "name");
-  string[] bases;
-  string[] baseTokens;
+  // 只汇集打开了对应能力的节点：没有 maven 能力的节点不能当 maven 仓库，native 同理。
+  // 下载 key 是项目级的，一份 Project 只有一个。
+  string[] mavenBases;
+  string[] nativeBases;
   MicdnProjectView micdnView;
   if (loadMicdnProject(store, reg, context.id, micdnView)) {
     foreach (ref record; micdnView.configs) {
-      auto key = ensureMicdnDownloadKey(store, reg, record.id, projectName);
-      foreach (base; micdnServerBases(record.config, record.hosts)) {
-        if (bases.canFind(base))
-          continue;
-        bases ~= base;
-        baseTokens ~= key;
+      // 仓库能力在项目级设置里，节点只看拼好的配置。
+      auto config = composeMicdnConfig(micdnView.settings, record.config);
+      auto maven = micdnCapability(config, "maven");
+      auto native_ = micdnCapability(config, "native");
+      if (!maven && !native_)
+        continue;
+      foreach (base; micdnServerBases(config, record.hosts)) {
+        if (maven && !mavenBases.canFind(base))
+          mavenBases ~= base;
+        if (native_ && !nativeBases.canFind(base))
+          nativeBases ~= base;
       }
     }
   }
-  if (bases.length > 0) {
-    auto mavenRemotes = bases.map!(base => base ~ "/maven").join(",");
-    auto nativeRemotes = bases.map!(base => base ~ "/native").join(",");
-    auto tokens = baseTokens.join(",");
+  auto key = mavenBases.length > 0 || nativeBases.length > 0
+      ? ensureMicdnDownloadKey(store, reg, context.id, projectName) : "";
+  if (mavenBases.length > 0) {
+    auto mavenRemotes = mavenBases.map!(base => base ~ "/maven").join(",");
+    auto tokens = replicate(key, mavenBases.length).join(",");
     xml.put("  <repository remote=\"");
     xml.put(escapeXml(mavenRemotes));
     xml.put("\"");
     if (tokens.length > 0)
-      putAttr(xml, "token", maskSecrets ? replicate("********", bases.length).join(",") : tokens);
+      putAttr(xml, "token", maskSecrets ? replicate("********", mavenBases.length).join(",") : tokens);
     xml.put("/>\n");
     xml.put("  <snapshot-repo remote=\"");
     xml.put(escapeXml(mavenRemotes));
     xml.put("\"");
     if (tokens.length > 0)
-      putAttr(xml, "token", maskSecrets ? replicate("********", bases.length).join(",") : tokens);
+      putAttr(xml, "token", maskSecrets ? replicate("********", mavenBases.length).join(",") : tokens);
     xml.put("/>\n");
+  }
+  if (nativeBases.length > 0) {
+    auto nativeRemotes = nativeBases.map!(base => base ~ "/native").join(",");
+    auto tokens = replicate(key, nativeBases.length).join(",");
     xml.put("  <native-repo remote=\"");
     xml.put(escapeXml(nativeRemotes));
     xml.put("\"");
     if (tokens.length > 0)
-      putAttr(xml, "token", maskSecrets ? replicate("********", bases.length).join(",") : tokens);
+      putAttr(xml, "token", maskSecrets ? replicate("********", nativeBases.length).join(",") : tokens);
     xml.put("/>\n");
   }
 

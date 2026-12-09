@@ -2,6 +2,13 @@
 
 ## v0.0.9 (unreleased)
 
+- **Micdn 编辑拆成配置与部署**：Micdn 编辑分成两个独立路由，旧地址 `/micdn/projects/:id` 跳到部署页。`/micdn/projects/:id/config`「编辑配置」放项目级设置：Maven/NPM/Native 能力开关、开发版上游根地址、仓库上传大小上限、Blob 上传上限、仓库鉴权、Maven/NPM 正式版上游、清理策略；`/micdn/projects/:id/deploy`「编辑部署」放配置切换、节点与 endpoint、监听地址、Static/WWW 组件绑定与脱敏 `micdn.xml` 预览（不再有节点能力开关）。Project 详情页的 Micdn 卡片同时给出「项目设置」与「编辑部署」入口。
+- **Micdn 项目级设置**：仓库能力开关（maven/npm/native）、仓库上游（开发版根地址 + Maven/NPM 正式版上游）、仓库鉴权、Blob 上传上限与清理策略从每份节点配置提升为项目级一份 `MicdnSettings`——一份 Project 的所有 Micdn 节点共用同一套仓库能力、同一套上游、同一个下载 key、同一个 blob 上限与清理时间。节点配置只留 `listen`。存储表 `bas.cfg_micdn_settings`（`project_id` 主键 + `config`），迁移 `20261209-02-micdn-settings.sql` 取同一 Project 里 `id` 最小的那份配置的值，其余配置的这些字段丢弃。`server.xml` 的下载 key 随之变成项目级。
+- **Micdn 能力**：只有仓库通道有开关——项目级 `settings.capabilities` 管 `maven`/`npm`/`native`，默认打开，关闭后不下发对应 `micdn.xml` 段、不在 endpoint 上暴露对应路径，`server.xml` 也只汇集打开了 maven/native 的节点。static/www/Blob 没有开关：绑定 `static_bundle`/`www_doc` 组件就下发并暴露对应路径，Project 有 key 就下发 Blob（整 Project 共用的存储）；旧节点配置里的 `capabilities.static/www/blob` 在迁移时丢弃。
+- **Micdn 开发版上游根地址**：不再分别配置 Maven SNAPSHOT、NPM 开发版、Native 中心上游，也不再按浏览器 origin 或请求 origin 现算；改成一个项目级的「开发版上游根地址」（`settings.devRoot`），三个上游分别是它加固定后缀 `/maven`、`/npm`、`/native`，后缀固定、界面不再单独展示。迁移 `20261209-01-micdn-dev-root.sql` 从旧 `maven.snapshotRemote` 反推根地址并删除 `maven.snapshotRemote`、`npm.devRemote`；正式版上游（central+aliyun / npmmirror+npmjs）仍是可编辑的列表。
+- **Micdn 节点从主机选择**：Micdn 配置的「节点 IP」由逐行手输改为在当前节点上点开下拉，从当前 Project 的 `hosts` 选择（沿用监控页项目标题处切换项目的下拉形态，可多选；候选显示主机名 · IP，已被其他配置占用的 IP 置灰）；仍按 IP 存入 `hosts`，下载与匹配逻辑不变。已保存但后来从主机列表移除的 IP 以「不在主机列表」保留，可移除不会静默丢失。
+- **Micdn 逐节点 reload**：Project 详情页 Micdn 卡片把节点列成表格（节点 IP、监听、endpoint、运行状态：运行中/已停止/Agent 离线），每行单独 reload，只对该节点下发 `micdn:reload`（新端点 `POST /api/bashub/micdn/projects/{id}/hosts/{host}/reload`，节点未登记回 404）；原来一次 reload 整个 Project 的按钮移除，单份配置的 reload 仍在编辑部署页。
+- **Micdn 配置切换**：`/micdn/projects/:id` 不再用左侧列表，改在编辑区顶部把当前配置（节点 IP · endpoint）做成下拉，有多个配置时点开切换；右侧仍保留 Reload 与删除配置。
 - **Micdn 多配置**：一个 Project 可有多份 MicdnConfig，每份按节点 IP（`hosts`）定义并绑定一个或多个 endpoint；配置的能力暴露到全部绑定 endpoint，一个 endpoint 只能属于一份配置。`cfg_project_micdn` 迁移为 `cfg_micdn_configs`，原配置自动转为一条记录（hosts 取原 `servers`，endpoint 取项目当前全部代理点），迁移 `20261201-01-micdn-configs.sql`。机器下载按节点 IP 选择配置；管理台改为配置列表、逐份编辑与 reload。
 - **手机端「部署」标签**：手机端底部由「监控 / 我的」扩为「监控 / 部署 / 我的」（标签图标用火箭）；`/m/bashub/deploy` 按项目汇总待升级应用与 30 天内到期证书，`/m/bashub/deploy/projects/:project` 列出项目的应用部署与证书；点单条应用进 `/deploy/projects/:project/apps/:app` 详情页，可改组件、上下文、代理点、版本（从组件已发布版本选或手输）与部署目标。已停用的部署不在手机端列出。可升级判定沿用后端 `updatable`（列表行显示「当前 → 目标」）；在详情页改版本只改配置并通知在线节点重新拉取，不会重启实例（重启实例后才生效）；不展示 Project key 与证书私钥，不提供 reset-key、bundle 下载与跨项目批量；部署可在详情页卸载。原 `/manage` 路由随标签一并改为 `/deploy`，旧链接不再可用。
 - **证书过期时间**：解析只在保存时做（从公钥取 notAfter 落库，解析失败才用人工填的值）；列表与证书详情只回 `certificate_not_after` 原列，前端不再动态解析。PC 的证书编辑弹窗以前没预填该字段、保存会把它当空串提交，现在按当前值预填，手工填过的日期不会再丢。
@@ -108,7 +115,7 @@
 - **标题行合并**：各列表/详情页的标题与灰色说明合并到同一行，返回链接和右侧操作保持同一标题行，减少纵向占用。
 - **详情页事实行压缩**：组件、构件、Project 详情的事实项改为“标题在左、内容在右”的横向排列，减少三列卡片的垂直占用。
 - **组件版本列**：组件目录列表增加实际版本列；组件详情部署表改用紧凑常规表格并显示真实 jar/npm 版本。
-- **仓库固定启用**：Maven、NPM、Native 默认全部启用，移除“是否启用”开关；旧 `declared` 字段在保存时归一化丢弃。
+- **仓库启用开关统一**：旧 `declared` 字段在保存时归一化丢弃，启用状态改由项目级 `settings.capabilities` 控制（见 v0.0.9「Micdn 能力」）。
 - **Blob 配置移到基础页**：Blob 存储卡片并入「基础」页，移除独立 Blob 页签；不可改的 bucket 身份/目录/公开读取规则写在卡片标题中，只保留上传大小上限。
 - **仓库鉴权操作位置**：下载密钥的「生成/重新生成」按钮移到输入框下方。
 - **Blob 公开读取固定**：图片同站匿名读取始终开启，移除配置页的开关和说明文案；旧 `publicImages` 字段在下一次保存时归一化丢弃。
@@ -117,22 +124,20 @@
 - **Micdn home 固定**：`micdn.xml` 根属性 `home` 固定为 `~`，maven/npm/native/static/www 的 base 固定为 `~/...`；移除配置页 Home 输入，旧 `home` 在下一次保存时归一化丢弃。
 - **Micdn 日志固定**：`micdn.xml` 始终写 `log-file="/var/log/micdn/micdn.log"`，日志级别固定 `info`；移除配置页的日志文件、console 和日志级别选项。
 - **Micdn 基础页合并**：Maven / NPM / Native 合并为基础页里的一个紧凑「仓库」区块，
-  移除独立页签；Native 保留启用开关和只读中心上游，上游输入区压缩为两行。
-- **NPM 开发版上游固定**：Micdn 配置页把当前 origin 的 `/npm` 保存到 `npm.devRemote`，与
-  Maven SNAPSHOT 一样只读展示，渲染直接使用存储值；不再自定义开发版上游。
+  移除独立页签与 Native 启用开关，上游输入区压缩为两行。
+- **NPM 开发版上游固定**：Micdn 开发版上游固定为「开发版上游根地址 + `/npm`」，不再自定义。
 - **Micdn 仓库目录固定**：maven/npm/native 的 `base` 不再可配置，始终使用
   `{micdn.home}/maven`、`/npm`、`/native`；`www`/`static` 也固定为 `{micdn.home}/www`、
   `{micdn.home}/asset`。五个本地目录字段和输入框都已移除，旧配置里的 `base` 在下一次保存时被
   归一化丢弃。
 - **默认上游恢复**：Maven/NPM 正式版上游 label 旁提供「恢复默认」，填入 central+aliyun /
   npmmirror+npmjs。
-- **Native 上游展示**：Micdn 配置页 Native 行显示只读中心 `/native` 上游，提示本地缺失时回源。
-- **Native 上游**：下发的 micdn.xml 在启用 native 时写中心 `{origin}/native` 上游和下载 token，
+- **Native 上游**：下发的 micdn.xml 在配置了开发版上游根地址时写「根地址 + `/native`」上游和下载 token，
   本地 micdn 缺失 native 文件时按路径回源；目录列表仍来自本地。
 - **NPM 默认上游**：正式版 remotes 为空时默认 `registry.npmmirror.com` + `registry.npmjs.org`，
   与 Maven 的 central + aliyun 对称。
 - **Micdn 默认上游**：bashub 下发的 micdn.xml 在正式版 remotes 为空时写 central + aliyun，
-  SNAPSHOT 由 Micdn 配置页按当前 origin 保存为 `maven.snapshotRemote`，下发时直接使用存储值。
+  SNAPSHOT 由配置里的开发版上游根地址加 `/maven` 派生，不在请求时按 origin 猜测。
 - **Server 开机自启**：`cfg_servers` 增加 `auto_start`、`wait_for`；server.xml 输出
   `<auto-start>` / `<wait-for>`，管理台服务表单可配置，供 basagent 自动启动本机节点。
 - **监控**：延长 agent 日志读取超时，避免大日志或慢磁盘被误判为读取失败。

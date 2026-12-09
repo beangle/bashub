@@ -34,10 +34,11 @@ import bashub.project.menus : renderEmsMenus;
 import bashub.project.certificate : certificateNotAfter;
 import bashub.project.distribution : artifactGav;
 import bashub.project.manifest : renderSetlineManifest, sha256Hex;
-import bashub.project.micdnconfig : MicdnConfigException, MicdnConfigRecord, MicdnProjectView,
-  createMicdnConfig, deleteMicdnConfig, ensureMicdnDownloadKey, loadMicdnConfig, loadMicdnProject,
-  micdnProjectDocument, normalizeComponentSpec, plainComponent, readMicdnConfig, renderMicdnXml,
-  saveMicdnConfig, validateComponentName, validateMountName;
+import bashub.project.micdnconfig : MicdnConfigException, MicdnConfigRecord, MicdnProjectView, MicdnState,
+  composeMicdnConfig, createMicdnConfig, deleteMicdnConfig, ensureMicdnDownloadKey, loadMicdnConfig,
+  loadMicdnProject, loadMicdnState, micdnProjectDocument, normalizeComponentSpec, plainComponent,
+  readMicdnSettings, renderMicdnXml, saveMicdnConfig, saveMicdnSettings, validateComponentName,
+  validateMountName;
 import bashub.project.proxy : renderHaproxyMapForEndpoint, renderProxy, renderProxyForEndpoint;
 import bashub.project.resolver : ProjectContext, dataOf, findProject, findProjectById, ipHeaderAddresses,
   loadAll, matchHostIp, resolveHostProject, resolveSetlineProject;
@@ -55,7 +56,7 @@ import vibe.core.log : logDebug, logError, logWarn;
 import vibe.http.common : HTTPStatus;
 import vibe.http.router : URLRouter;
 import vibe.http.server : HTTPServerRequest, HTTPServerRequestHandler, HTTPServerResponse;
-import beangle.security.web : SecurityContext, requestOrigin;
+import beangle.security.web : SecurityContext;
 import beangle.web.http : withWebAccess;
 
 import std.algorithm : canFind, endsWith, sort;
@@ -1149,7 +1150,7 @@ class HubService {
     }
     try {
       auto host = micdnRequestHost(req);
-      auto xml = host.length == 0 ? "" : renderMicdnXmlForProject(project.id, false, requestOrigin(req), host);
+      auto xml = host.length == 0 ? "" : renderMicdnXmlForProject(project.id, false, host);
       if (xml.length == 0) {
         writeJsonApi(res, errorDocument(404, "没有匹配的 Micdn 配置",
             "no micdn config for project " ~ project.id ~ " and host " ~ host), HTTPStatus.notFound);
@@ -1174,9 +1175,30 @@ class HubService {
         writeJsonApi(res, errorDocument(404, "记录不存在", "no projects with id " ~ id), HTTPStatus.notFound);
         return;
       }
-      writeJsonApi(res, micdnProjectDocument(view, projectMicdnUrl(requestOrigin(req),
-          jsonText(view.project["qualifiedName"])),
-          cfg.mavenDownloadToken, cfg.mavenDownloadToken), HTTPStatus.ok);
+      writeJsonApi(res, micdnProjectDocument(view, cfg.mavenDownloadToken,
+          cfg.mavenDownloadToken), HTTPStatus.ok);
+    } catch (Exception e) {
+      writeMicdnError(res, e);
+    }
+  }
+
+  /// `PATCH /api/bashub/micdn/projects/{id}/settings`：保存项目级 Micdn 设置。
+  void updateProjectMicdnSettings(HTTPServerRequest req, HTTPServerResponse res) {
+    if (!requireAuth(req, res, opts))
+      return;
+    auto id = req.params.get("id", "");
+    auto body = requestJson(req, res);
+    if (body.type == Json.Type.undefined)
+      return;
+    try {
+      saveMicdnSettings(store, reg, id, body);
+      MicdnProjectView view;
+      if (!loadMicdnProject(store, reg, id, view)) {
+        writeJsonApi(res, errorDocument(404, "记录不存在", "no projects with id " ~ id), HTTPStatus.notFound);
+        return;
+      }
+      writeJsonApi(res, micdnProjectDocument(view, cfg.mavenDownloadToken,
+          cfg.mavenDownloadToken), HTTPStatus.ok);
     } catch (Exception e) {
       writeMicdnError(res, e);
     }
@@ -1197,9 +1219,8 @@ class HubService {
         writeJsonApi(res, errorDocument(404, "记录不存在", "no projects with id " ~ id), HTTPStatus.notFound);
         return;
       }
-      writeJsonApi(res, micdnProjectDocument(view, projectMicdnUrl(requestOrigin(req),
-          jsonText(view.project["qualifiedName"])),
-          cfg.mavenDownloadToken, cfg.mavenDownloadToken), HTTPStatus.ok);
+      writeJsonApi(res, micdnProjectDocument(view, cfg.mavenDownloadToken,
+          cfg.mavenDownloadToken), HTTPStatus.ok);
     } catch (Exception e) {
       writeMicdnError(res, e);
     }
@@ -1226,9 +1247,8 @@ class HubService {
         writeJsonApi(res, errorDocument(404, "记录不存在", "no projects with id " ~ id), HTTPStatus.notFound);
         return;
       }
-      writeJsonApi(res, micdnProjectDocument(view, projectMicdnUrl(requestOrigin(req),
-          jsonText(view.project["qualifiedName"])),
-          cfg.mavenDownloadToken, cfg.mavenDownloadToken), HTTPStatus.ok);
+      writeJsonApi(res, micdnProjectDocument(view, cfg.mavenDownloadToken,
+          cfg.mavenDownloadToken), HTTPStatus.ok);
     } catch (Exception e) {
       writeMicdnError(res, e);
     }
@@ -1277,6 +1297,33 @@ class HubService {
         if (!hosts.canFind(host))
           hosts ~= host;
     reloadMicdnHosts(view, hosts, res);
+  }
+
+  /// `POST /api/bashub/micdn/projects/{id}/hosts/{host}/reload`：只 reload 指定节点。
+  void reloadProjectMicdnHost(HTTPServerRequest req, HTTPServerResponse res) {
+    if (!requireAuth(req, res, opts))
+      return;
+    auto id = req.params.get("id", "");
+    auto host = req.params.get("host", "");
+    MicdnProjectView view;
+    try {
+      if (!loadMicdnProject(store, reg, id, view)) {
+        writeJsonApi(res, errorDocument(404, "记录不存在", "no projects with id " ~ id), HTTPStatus.notFound);
+        return;
+      }
+    } catch (Exception e) {
+      writeMicdnError(res, e);
+      return;
+    }
+    bool registered;
+    foreach (ref record; view.configs)
+      if (record.hosts.canFind(host))
+        registered = true;
+    if (!registered) {
+      writeJsonApi(res, errorDocument(404, "节点未登记", "no micdn config with host " ~ host), HTTPStatus.notFound);
+      return;
+    }
+    reloadMicdnHosts(view, [host], res);
   }
 
   /// `POST /api/bashub/micdn/projects/{id}/configs/{configId}/reload`：只 reload 一份配置的节点。
@@ -1336,7 +1383,7 @@ class HubService {
     auto id = req.params.get("id", "");
     auto configId = req.params.get("configId", "");
     try {
-      auto xml = renderMicdnXmlForConfig(id, configId, false, requestOrigin(req));
+      auto xml = renderMicdnXmlForConfig(id, configId, false);
       if (xml.length == 0) {
         writeJsonApi(res, errorDocument(404, "记录不存在", "no micdn config " ~ configId), HTTPStatus.notFound);
         return;
@@ -1563,20 +1610,20 @@ class HubService {
   }
 
   /// 机器分发按节点 IP 选择配置；只有一份配置时没有歧义，直接使用它。
-  private string renderMicdnXmlForProject(string projectId, bool maskSecrets, string origin, string host) {
+  private string renderMicdnXmlForProject(string projectId, bool maskSecrets, string host) {
     MicdnProjectView view;
     if (!loadMicdnProject(store, reg, projectId, view))
       return "";
     if (view.configs.length == 1)
-      return renderMicdnXmlForConfig(projectId, view.configs[0].id, maskSecrets, origin);
+      return renderMicdnXmlForConfig(projectId, view.configs[0].id, maskSecrets);
     foreach (ref record; view.configs) {
       if (record.hosts.canFind(host))
-        return renderMicdnXmlForConfig(projectId, record.id, maskSecrets, origin);
+        return renderMicdnXmlForConfig(projectId, record.id, maskSecrets);
     }
     return "";
   }
 
-  private string renderMicdnXmlForConfig(string projectId, string configId, bool maskSecrets, string origin) {
+  private string renderMicdnXmlForConfig(string projectId, string configId, bool maskSecrets) {
     Json project;
     if (!store.fetch(reg.find("projects"), projectId, Query.init, project))
       return "";
@@ -1585,19 +1632,12 @@ class HubService {
       return "";
     auto data = project["data"];
     auto qualifiedName = attributeText(data, "qualifiedName");
-    ensureMicdnDownloadKey(store, reg, configId, qualifiedName);
+    ensureMicdnDownloadKey(store, reg, projectId, qualifiedName);
     // 重新读取，确保刚生成的下载 key 进入本份 micdn.xml。
-    Json config;
-    if (!readMicdnConfig(store, reg, configId, config))
-      return "";
-    auto remoteUrl = origin.length > 0 ? projectMicdnUrl(origin, qualifiedName) : "";
-    auto originBase = origin.strip;
-    while (originBase.length > 1 && originBase.endsWith("/"))
-      originBase = originBase[0 .. $ - 1];
-    auto nativeRemote = originBase.length > 0 ? originBase ~ "/native" : "";
-    return renderMicdnXml(config, record.components, qualifiedName,
-        attributeText(data, "key"), maskSecrets, remoteUrl,
-        cfg.mavenDownloadToken, cfg.mavenDownloadToken, nativeRemote);
+    auto settings = readMicdnSettings(store, reg, projectId);
+    return renderMicdnXml(composeMicdnConfig(settings, record.config), record.components, qualifiedName,
+        attributeText(data, "key"), maskSecrets,
+        cfg.mavenDownloadToken, cfg.mavenDownloadToken);
   }
 
   /// 机器请求的节点地址：显式 `?host=` 优先，否则取对端地址；只去掉端口和 IPv6 方括号。
@@ -1616,12 +1656,6 @@ class HubService {
       return peer[0 .. colon];
     return peer;
   }
-
-  private string projectMicdnUrl(string origin, string qualifiedName) {
-    return origin ~ api.micdn ~ "/" ~ qualifiedName ~ "/micdn.xml";
-  }
-
-
 
   /// 机器配置下载接受 `Bearer <project>:<Project.key>` 或 Basic（用户名 project、口令 key），
   /// 也兼容旧客户端只发 `<Project.key>`。带 Project 名时同时校验 URL 与凭证绑定关系。
@@ -3812,7 +3846,9 @@ HTTPServerRequestHandler buildHubRouter(HubConfig cfg, Registry reg, Store store
   router.patch(api.micdn ~ "/projects/:id/configs/:configId", &hub.updateProjectMicdnConfig);
   router.delete_(api.micdn ~ "/projects/:id/configs/:configId", &hub.deleteProjectMicdnConfig);
   router.post(api.micdn ~ "/projects/:id/configs/:configId/reload", &hub.reloadProjectMicdnConfig);
+  router.post(api.micdn ~ "/projects/:id/hosts/:host/reload", &hub.reloadProjectMicdnHost);
   router.get(api.micdn ~ "/projects/:id", &hub.projectMicdn);
+  router.patch(api.micdn ~ "/projects/:id/settings", &hub.updateProjectMicdnSettings);
   router.post(api.micdn ~ "/projects/:id/reload", &hub.reloadMicdn);
   router.get(api.micdn ~ "/components", &hub.cdnComponents);
   router.get(api.micdn ~ "/components/:id", &hub.cdnComponentDetail);
@@ -3859,7 +3895,8 @@ HTTPServerRequestHandler buildHubRouter(HubConfig cfg, Registry reg, Store store
   string[] configResources;
   string[] emsResources;
   foreach (item; reg.all) {
-    if (item.path != "cdn-components" && item.path != "micdn-configs") {
+    if (item.path != "cdn-components" && item.path != "micdn-configs"
+        && item.path != "micdn-settings") {
       auto group = resourceApiGroup(item);
       if (group == "ems")
         emsResources ~= item.path;

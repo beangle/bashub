@@ -113,7 +113,7 @@
                 <div class="stat"><span>在线节点</span><strong>{{ onlineAgents.length }}</strong></div>
                 <div class="stat"><span>运行实例</span><strong>{{ runningInstanceCount }}</strong></div>
                 <div class="stat"><span>Micdn 配置</span><strong>{{ micdn?.configs.length ?? 0 }}</strong></div>
-                <div class="stat"><span>Micdn 节点</span><strong>{{ micdnServers.length }}</strong></div>
+                <div class="stat"><span>Micdn 节点</span><strong>{{ micdnNodes.length }}</strong></div>
                 <div class="stat">
                   <span>配置待生效</span>
                   <strong :class="{ 'text-warning': deployPendingCount > 0 }">{{ deployPendingCount }}</strong>
@@ -398,54 +398,71 @@
               <header class="detail-card__head">
                 <div>
                   <h4>Micdn 运行配置</h4>
-                  <p>每份 Micdn 配置按节点 IP 定义，并绑定一个或多个 endpoint。</p>
+                  <p>按节点 IP 定义，绑定一个或多个 endpoint。</p>
                 </div>
                 <div class="detail-card__actions">
-                  <t-button
-                    size="small"
-                    variant="outline"
-                    :loading="micdnReloading"
-                    :title="micdnReloadTitle"
-                    :disabled="!micdn || micdnServers.length === 0 || !micdnAllOnline"
-                    @click="reloadMicdn"
-                  >
-                    Reload micdn
-                  </t-button>
-                  <t-button size="small" theme="primary" @click="openMicdn">编辑配置</t-button>
+                  <t-button size="small" variant="outline" @click="openMicdnConfig">项目设置</t-button>
+                  <t-button size="small" theme="primary" @click="openMicdn">编辑部署</t-button>
                 </div>
               </header>
               <p v-if="warnings.micdn" class="load-error">{{ warnings.micdn }}</p>
-              <div v-else-if="micdn" class="fact-grid">
-                <div class="fact"><span>配置数量</span><strong>{{ micdn.configs.length }}</strong></div>
-                <div class="fact"><span>监听地址</span><strong>{{ micdnListenText }}</strong></div>
-                <div class="fact"><span>Home / 日志</span><strong>~ · /var/log/micdn/micdn.log</strong></div>
-                <div class="fact"><span>Micdn 节点</span><strong>{{ micdnServers.length }}</strong></div>
-                <div class="fact"><span>Static 绑定</span><strong>{{ staticBindings.length }}</strong></div>
-                <div class="fact"><span>WWW 绑定</span><strong>{{ wwwBindings.length }}</strong></div>
-              </div>
+              <template v-else-if="micdn">
+                <div class="fact-grid">
+                  <div class="fact"><span>配置数量</span><strong>{{ micdn.configs.length }}</strong></div>
+                  <div class="fact"><span>Micdn 节点</span><strong>{{ micdnNodes.length }}</strong></div>
+                  <div class="fact"><span>Static 绑定</span><strong>{{ staticBindings.length }}</strong></div>
+                  <div class="fact"><span>WWW 绑定</span><strong>{{ wwwBindings.length }}</strong></div>
+                  <div class="fact"><span>Home / 日志</span><strong>~ · /var/log/micdn/micdn.log</strong></div>
+                </div>
+                <table v-if="micdnNodes.length > 0" class="detail-table">
+                  <thead>
+                    <tr>
+                      <th>节点 IP</th>
+                      <th>监听</th>
+                      <th>Endpoint</th>
+                      <th>状态</th>
+                      <th class="detail-table__action"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="node in micdnNodes" :key="node.host">
+                      <td><code>{{ node.host }}</code></td>
+                      <td><code>{{ node.listen || '—' }}</code></td>
+                      <td>{{ node.endpoints || '—' }}</td>
+                      <td>
+                        <t-tag
+                          size="small"
+                          :theme="node.active ? 'success' : node.agentOnline ? 'warning' : 'default'"
+                          variant="light"
+                        >
+                          {{ node.active ? '运行中' : node.agentOnline ? '已停止' : 'Agent 离线' }}
+                        </t-tag>
+                      </td>
+                      <td class="detail-table__action">
+                        <t-button
+                          size="small"
+                          variant="text"
+                          :loading="micdnReloadingHost === node.host"
+                          :disabled="!node.agentOnline || micdnReloadingHost !== ''"
+                          :title="node.agentOnline ? 'reload 该节点的 micdn' : 'Agent 离线，无法 reload'"
+                          @click="reloadMicdnNode(node.host)"
+                        >
+                          Reload
+                        </t-button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-else class="empty-text">尚未登记 Micdn 节点。</p>
+              </template>
               <p v-else class="empty-text">尚未加载 Micdn 配置。</p>
-              <p v-if="micdn && micdnServerStatus.length > 0 && !micdnAllOnline" class="load-error">
-                Micdn 节点未全部在线，无法 reload。
-              </p>
-              <p v-else-if="micdn && micdnServerStatus.length > 0 && !micdnAllRunning" class="load-error">
-                Micdn 服务未全部运行，可用 Reload 拉起。
-              </p>
-              <div v-if="micdn && micdnServerStatus.length > 0" class="micdn-host-list">
-                <span v-for="server in micdnServerStatus" :key="server.host" class="micdn-host">
-                  <code>{{ server.host }}</code>
-                  <t-tag size="small" :theme="server.active ? 'success' : server.agentOnline ? 'warning' : 'default'" variant="light">
-                    {{ server.active ? '在线' : server.agentOnline ? '已停止' : '离线' }}
-                  </t-tag>
-                </span>
-              </div>
-              <p v-else-if="micdn" class="empty-text">尚未登记 Micdn 节点。</p>
             </article>
 
             <article v-if="micdn" class="detail-card">
               <header class="detail-card__head">
                 <div>
                   <h4>静态资源挂载</h4>
-                  <p>挂载名来自组件目录，bundle 与文档按挂载名稳定排序。</p>
+                  <p>挂载名取自组件目录，按挂载名排序。</p>
                 </div>
               </header>
               <div class="mount-columns">
@@ -475,39 +492,20 @@
             <article v-if="micdn" class="detail-card">
               <header class="detail-card__head">
                 <div>
-                  <h4>仓库与 Blob</h4>
-                  <p>仓库固定启用，以及 Blob 的 bucket 归属。</p>
+                  <h4>能力与 Blob</h4>
+                  <p>Maven/NPM/Native 为项目级开关；Static/WWW 有绑定即可用；Blob 取决于 Project key。</p>
                 </div>
               </header>
               <div class="fact-grid">
-                <div class="fact"><span>Maven</span><strong>已启用</strong></div>
-                <div class="fact"><span>NPM</span><strong>已启用</strong></div>
-                <div class="fact"><span>Native</span><strong>已启用</strong></div>
-                <div class="fact"><span>Blob</span><strong>{{ micdn.project.keySet ? '已启用' : '未启用' }}</strong></div>
+                <div class="fact"><span>Maven</span><strong>{{ micdnCapabilityText('maven') }}</strong></div>
+                <div class="fact"><span>NPM</span><strong>{{ micdnCapabilityText('npm') }}</strong></div>
+                <div class="fact"><span>Native</span><strong>{{ micdnCapabilityText('native') }}</strong></div>
+                <div class="fact"><span>Static</span><strong>{{ micdnCapabilityText('static') }}</strong></div>
+                <div class="fact"><span>WWW</span><strong>{{ micdnCapabilityText('www') }}</strong></div>
+                <div class="fact"><span>Blob</span><strong>{{ micdnCapabilityText('blob') }}</strong></div>
                 <div class="fact"><span>Bucket</span><strong>{{ micdn.project.qualifiedName || '—' }}</strong></div>
                 <div class="fact"><span>Bucket Key</span><strong>{{ micdn.project.keySet ? micdn.project.keyMasked : '未设置' }}</strong></div>
               </div>
-            </article>
-
-            <article v-if="micdn" class="detail-card">
-              <header class="detail-card__head">
-                <div>
-                  <h4>Micdn 节点</h4>
-                  <p>节点所属配置及该配置暴露的 endpoint。</p>
-                </div>
-              </header>
-              <table v-if="micdnServers.length > 0" class="detail-table">
-                <thead>
-                  <tr><th>节点 IP</th><th>Endpoint</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-for="server in micdnServers" :key="server.host">
-                    <td><code>{{ server.host }}</code></td>
-                    <td>{{ server.endpoints || '—' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <p v-else class="empty-text">尚未登记 Micdn 服务器。</p>
             </article>
           </div>
         </main>
@@ -567,8 +565,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { listAgents, type AgentInstance, type AgentStatus } from '@/api/agents'
 import {
   getMicdnProject,
-  reloadMicdnProject,
+  reloadMicdnHost,
   type MicdnBinding,
+  type MicdnCapability,
   type MicdnProjectDocument,
 } from '@/api/micdn'
 import {
@@ -646,7 +645,7 @@ const proxyMap = ref('')
 const bundleDownloading = ref(false)
 const proxyApplying = ref(false)
 const proxyStates = ref<ProxyEndpointStatus[]>([])
-const micdnReloading = ref(false)
+const micdnReloadingHost = ref('')
 const serverConfig = ref('')
 const micdn = ref<MicdnProjectDocument>()
 const loading = ref(false)
@@ -754,25 +753,25 @@ const proxyHosts = computed(() => String(attrOf(proxy.value, 'ip') || '')
 const proxyAllOnline = computed(() =>
   proxyHosts.value.length > 0 && proxyHosts.value.every((host) => onlineHosts.value.has(host)),
 )
-const micdnServerStatus = computed(() =>
-  micdnServers.value.map((server) => {
-    const host = server.host.trim()
-    const agent = onlineAgents.value.find((item) => item.ip === host || item.host === host)
-    return { host, agentOnline: onlineHosts.value.has(host), active: agent?.os?.micdn?.active === true }
-  }),
-)
-const micdnAllOnline = computed(() =>
-  micdnServerStatus.value.length > 0 && micdnServerStatus.value.every((server) => server.agentOnline),
-)
-const micdnAllRunning = computed(() =>
-  micdnServerStatus.value.length > 0 && micdnServerStatus.value.every((server) => server.active),
-)
-const micdnReloadTitle = computed(() => {
-  if (!micdn.value) return 'Micdn 配置尚未加载'
-  if (micdnServerStatus.value.length === 0) return '尚未登记 Micdn 节点'
-  const offline = micdnServerStatus.value.filter((server) => !server.agentOnline).map((server) => server.host)
-  return offline.length === 0 ? '向登记节点发送 reload' : `离线节点：${offline.join(', ')}`
+/** 仓库能力取项目级设置；static/www 看是否绑定了对应组件；Blob 由 Project key 决定。 */
+const micdnCapabilities = computed<Record<MicdnCapability, boolean>>(() => {
+  const settings = micdn.value?.settings
+  const configs = micdn.value?.configs ?? []
+  const bound = (kind: MicdnBinding['kind']) =>
+    configs.some((entry) => entry.bindings.some((binding) => binding.kind === kind))
+  return {
+    maven: settings?.capabilities?.maven === true,
+    npm: settings?.capabilities?.npm === true,
+    native: settings?.capabilities?.native === true,
+    static: bound('static_bundle'),
+    www: bound('www_doc'),
+    blob: micdn.value?.project.keySet === true,
+  }
 })
+function micdnCapabilityText(name: MicdnCapability): string {
+  return micdnCapabilities.value[name] ? '已启用' : '未启用'
+}
+
 const instanceRows = computed<InstanceRow[]>(() =>
   onlineAgents.value
     .flatMap((agent) => instancesOf(agent).map((instance) => ({ agent, instance, running: isRunning(instance) })))
@@ -869,20 +868,23 @@ function webappEnabled(webapp: ResourceRow): boolean {
 }
 const staticBindings = computed(() => bindingsOf('static_bundle'))
 const wwwBindings = computed(() => bindingsOf('www_doc'))
-const micdnListenText = computed(() => {
-  const listens = [...new Set((micdn.value?.configs ?? []).map((entry) => entry.config.listen).filter(Boolean))]
-  return listens.length > 0 ? listens.join(' / ') : '—'
-})
-const micdnServers = computed(() => {
-  const byHost = new Map<string, { host: string; endpoints: string }>()
-  for (const entry of micdn.value?.configs ?? []) {
-    for (const host of entry.hosts) {
-      if (!byHost.has(host))
-        byHost.set(host, { host, endpoints: entry.endpoints.map((endpoint) => endpoint.name).join(', ') })
-    }
-  }
-  return [...byHost.values()].sort((a, b) => a.host.localeCompare(b.host))
-})
+const micdnNodes = computed(() =>
+  (micdn.value?.configs ?? [])
+    .flatMap((entry) =>
+      entry.hosts.map((host) => {
+        const ip = host.trim()
+        const agent = onlineAgents.value.find((item) => item.ip === ip || item.host === ip)
+        return {
+          host: ip,
+          listen: entry.config.listen,
+          endpoints: entry.endpoints.map((endpoint) => endpoint.name).join(', '),
+          agentOnline: onlineHosts.value.has(ip),
+          active: agent?.os?.micdn?.active === true,
+        }
+      }),
+    )
+    .sort((left, right) => left.host.localeCompare(right.host)),
+)
 const warningList = computed(() => Object.values(warnings).filter(Boolean))
 const activeSectionMeta = computed(() => sectionItems.find((item) => item.key === activeSection.value))
 
@@ -902,7 +904,11 @@ watch(activeSection, (value) => {
 })
 
 function openMicdn() {
-  void router.push(`/micdn/projects/${projectId}`)
+  void router.push(`/micdn/projects/${projectId}/deploy`)
+}
+
+function openMicdnConfig() {
+  void router.push(`/micdn/projects/${projectId}/config`)
 }
 
 function openMonitor() {
@@ -925,24 +931,22 @@ function showOperationError(title: string, detail: string) {
   operationErrorVisible.value = true
 }
 
-async function reloadMicdn() {
-  if (!micdnAllOnline.value) {
-    MessagePlugin.error('Micdn 节点未全部在线，无法 reload')
-    return
-  }
-  micdnReloading.value = true
+async function reloadMicdnNode(host: string) {
+  micdnReloadingHost.value = host
   try {
-    const results = await reloadMicdnProject(projectId)
+    const results = await reloadMicdnHost(projectId, host)
     const failed = results.filter((item) => !item.ok)
     if (failed.length > 0) {
       showOperationError('Micdn reload 失败', failed.map(operationFailureText).join('\n\n'))
     } else {
-      MessagePlugin.success('micdn 已 reload')
+      MessagePlugin.success(`${host} 已 reload`)
     }
+    // reload 会拉起 micdn，重新取一次 agent 状态，让该节点的状态标签跟着变化。
+    agents.value = await listAgents(projectName.value)
   } catch (error) {
     showOperationError('Micdn reload 失败', errorText(error))
   } finally {
-    micdnReloading.value = false
+    micdnReloadingHost.value = ''
   }
 }
 
@@ -1466,23 +1470,6 @@ onMounted(load)
   text-decoration: underline;
 }
 
-.micdn-host-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.micdn-host {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: var(--td-bg-color-container-hover);
-  font-size: 12px;
-}
-
 .fact-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1562,6 +1549,11 @@ onMounted(load)
   color: var(--td-text-color-placeholder);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.detail-table__action {
+  width: 84px;
+  text-align: right;
 }
 
 .detail-table__index {

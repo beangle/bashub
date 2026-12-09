@@ -58,8 +58,9 @@ struct MicdnConfigRecord {
   BoundComponent[] components;
 }
 
-/// 渲染一份配置所需的中间状态。
+/// 渲染一份配置所需的中间状态：项目级设置 + 节点级配置。
 struct MicdnState {
+  Json settings;
   Json config;
   BoundComponent[] components;
   Json[] catalog;
@@ -68,29 +69,37 @@ struct MicdnState {
 /// 一个 Project 的完整配置视图。
 struct MicdnProjectView {
   Json project;
+  /// 项目级共享设置：仓库上游、仓库鉴权、Blob 与清理策略。
+  Json settings;
   MicdnConfigRecord[] configs;
   Json[] endpoints;
   Json[] catalog;
   string projectKey;
 }
 
-/// 前端/接口使用的空配置。maven/npm/native 固定启用，默认不绑定组件。
+/// 仓库类能力在项目级：三个通道共用同一份上游与鉴权，关闭后整个 Project 都不下发。
+immutable string[] micdnRepoCapabilities = ["maven", "npm", "native"];
+
+/// 节点级配置：只有本节点自己的监听地址。static/www 由绑定的组件决定，
+/// Blob 是整 Project 共用的存储，仓库能力在项目级设置里。
 Json defaultMicdnConfig() {
   auto root = Json.emptyObject;
   root["listen"] = Json("0.0.0.0:8888");
+  return root;
+}
+
+/// 项目级共享设置：一份 Project 只有一份，所有 Micdn 节点共用。
+Json defaultMicdnSettings() {
+  auto root = Json.emptyObject;
+  root["devRoot"] = Json("");
 
   auto maven = Json.emptyObject;
   maven["remotes"] = Json.emptyArray;
-  maven["snapshotRemote"] = Json("");
   root["maven"] = maven;
 
   auto npm = Json.emptyObject;
   npm["remotes"] = Json.emptyArray;
-  npm["devRemote"] = Json("");
   root["npm"] = npm;
-
-  auto native = Json.emptyObject;
-  root["native"] = native;
 
   auto auth = Json.emptyObject;
   auth["publishKey"] = Json("");
@@ -98,36 +107,57 @@ Json defaultMicdnConfig() {
   auth["maxSize"] = Json("64M");
   root["auth"] = auth;
 
-  root["static"] = Json.emptyObject;
-
-  auto www = Json.emptyObject;
-  root["www"] = www;
-
   auto blob = Json.emptyObject;
   blob["maxSize"] = Json("100M");
   root["blob"] = blob;
+
   auto prune = Json.emptyObject;
   prune["at"] = Json("03:30");
   prune["npmDevKeep"] = Json(1);
   prune["mavenSnapshotKeep"] = Json(1);
   root["prune"] = prune;
+
+  auto capabilities = Json.emptyObject;
+  foreach (name; micdnRepoCapabilities)
+    capabilities[name] = Json(true);
+  root["capabilities"] = capabilities;
   return root;
 }
 
-/// 把任意输入归一成固定形状；未知字段丢弃，缺失字段补默认值。
+/// 节点级配置归一：只认 listen，其余字段（旧版本的仓库、鉴权、Blob、能力开关）一律丢弃。
 Json normalizeMicdnConfig(Json input) {
   auto source = input.type == Json.Type.object ? input : Json.emptyObject;
   auto result = defaultMicdnConfig();
   copyText(source, result, "listen");
   if (field(result, "listen").length == 0)
     result["listen"] = Json("0.0.0.0:8888");
+  return result;
+}
 
+/// 项目级设置归一；旧配置里散落在节点上的仓库/鉴权/Blob 字段按同一套规则收口到这里。
+Json normalizeMicdnSettings(Json input) {
+  auto source = input.type == Json.Type.object ? input : Json.emptyObject;
+  auto result = defaultMicdnSettings();
+  result["devRoot"] = Json(stripTrailingSlash(field(source, "devRoot").strip));
   normalizeMaven(source, result);
   normalizeNpm(source, result);
-  normalizeNative(source, result);
   normalizeAuth(source, result);
   normalizeBlob(source, result);
   normalizePrune(source, result);
+  normalizeCapabilities(source, result, micdnRepoCapabilities);
+  return result;
+}
+
+/// 项目级设置 + 节点级配置 → 下发与校验使用的完整配置。
+/// 节点只贡献 listen；仓库能力取项目级设置，static/www 与 Blob 不在这里做开关。
+Json composeMicdnConfig(Json settings, Json nodeConfig) {
+  auto result = copyJson(nodeConfig);
+  foreach (name; ["devRoot", "maven", "npm", "auth", "blob", "prune"])
+    result[name] = copyJson(jsonGet(settings, name));
+  auto capabilities = Json.emptyObject;
+  foreach (name; micdnRepoCapabilities)
+    capabilities[name] = Json(micdnCapability(settings, name));
+  result["capabilities"] = capabilities;
   return result;
 }
 
@@ -232,6 +262,7 @@ bool loadMicdnProject(Store store, Registry reg, string projectId, out MicdnProj
       catalogById[id] = component;
   }
 
+  auto settings = readMicdnSettings(store, reg, projectId);
   MicdnConfigRecord[] configs;
   foreach (ref row; loadAll(store, reg.find("micdn-configs"), ["project": projectId]))
     configs ~= configRecord(row, catalogById);
@@ -249,15 +280,16 @@ bool loadMicdnProject(Store store, Registry reg, string projectId, out MicdnProj
   project["keyMasked"] = Json(maskSecret(cleanKey));
   project["keySet"] = Json(cleanKey.length > 0);
 
-  view = MicdnProjectView(project, configs, endpoints, catalog, projectKey);
+  view = MicdnProjectView(project, settings, configs, endpoints, catalog, projectKey);
   return true;
 }
 
-/// 读取一份配置及其组件，供 XML 分发与页面聚合共用。
+/// 读取一份配置、项目级设置及其组件，供 XML 分发与页面聚合共用。
 bool loadMicdnState(Store store, Registry reg, string configId, out MicdnState state) {
   Json configDoc;
   if (!store.fetch(reg.find("micdn-configs"), configId, Query.init, configDoc))
     return false;
+  auto settings = readMicdnSettings(store, reg, relationshipId(configDoc["data"], "project"));
   auto catalog = loadAll(store, reg.find("cdn-components"));
   Json[string] catalogById;
   foreach (ref component; catalog) {
@@ -266,9 +298,18 @@ bool loadMicdnState(Store store, Registry reg, string configId, out MicdnState s
       catalogById[id] = component;
   }
   auto attrs = jsonGet(configDoc["data"], "attributes");
-  state = MicdnState(normalizeMicdnConfig(jsonGet(attrs, "config")),
+  state = MicdnState(settings, normalizeMicdnConfig(jsonGet(attrs, "config")),
       boundComponents(jsonGet(attrs, "components"), catalogById), catalog);
   return true;
+}
+
+/// 读取项目级 Micdn 设置；没有记录时返回默认值。
+Json readMicdnSettings(Store store, Registry reg, string projectId) {
+  Json settingsDoc;
+  if (projectId.length == 0 || !store.fetch(reg.find("micdn-settings"), projectId, Query.init, settingsDoc))
+    return defaultMicdnSettings();
+  auto attrs = jsonGet(settingsDoc["data"], "attributes");
+  return normalizeMicdnSettings(jsonGet(attrs, "config"));
 }
 
 /// 按 Project 与配置 ID 读取一份配置；项目不匹配视为不存在。
@@ -367,64 +408,59 @@ string[] micdnServerBases(Json config, string[] hosts) {
 
 /// 确保一份配置有 micdn 下载 key；空 key 时生成 `qualifiedName.随机串` 并持久化。
 /// 每份配置有自己的 key，server.xml 按节点顺序重复对应 key。
-string ensureMicdnDownloadKey(Store store, Registry reg, string configId, string qualifiedName) {
-  Json config;
-  if (!readMicdnConfig(store, reg, configId, config))
-    throw new MicdnConfigException("config", "Micdn 配置不存在: " ~ configId);
-  auto key = field(jsonGet(config, "auth"), "downloadKey").strip;
+string ensureMicdnDownloadKey(Store store, Registry reg, string projectId, string qualifiedName) {
+  auto settings = readMicdnSettings(store, reg, projectId);
+  auto key = field(jsonGet(settings, "auth"), "downloadKey").strip;
   if (key.length > 0)
     return key;
 
   auto prefix = qualifiedName.strip;
   if (prefix.length == 0)
-    prefix = configId;
+    prefix = projectId;
   auto random = randomUUID().toString.replace("-", "");
   if (random.length > 16)
     random = random[0 .. 16];
   key = prefix ~ "." ~ random;
-  auto auth = jsonGet(config, "auth");
+  auto auth = jsonGet(settings, "auth");
   auth["downloadKey"] = Json(key);
-  config["auth"] = auth;
+  settings["auth"] = auth;
   Row values;
-  values["config"] = config;
-  store.updateColumns(reg.find("micdn-configs"), configId, values);
+  values["config"] = settings;
+  store.upsertColumns(reg.find("micdn-settings"), projectId, values);
   return key;
 }
 
-/// 一份配置的 micdn 下载凭证（`<auth download-key>`）；未配置或读取失败时为空。
-string micdnDownloadKey(Store store, Registry reg, string configId) {
-  Json config;
-  if (!readMicdnConfig(store, reg, configId, config))
-    return "";
-  auto auth = jsonGet(config, "auth");
-  return field(auth, "downloadKey").strip;
+/// Project 的 micdn 下载凭证（`<auth download-key>`）；未配置时为空。
+string micdnDownloadKey(Store store, Registry reg, string projectId) {
+  auto settings = readMicdnSettings(store, reg, projectId);
+  return field(jsonGet(settings, "auth"), "downloadKey").strip;
 }
 
-/// 只读取并归一一份 Micdn 配置，不加载组件与绑定。配置不存在返回 false。
-bool readMicdnConfig(Store store, Registry reg, string configId, out Json config) {
-  config = defaultMicdnConfig();
-  Json configDoc;
-  if (!store.fetch(reg.find("micdn-configs"), configId, Query.init, configDoc))
-    return false;
-  auto attrs = jsonGet(jsonGet(configDoc, "data"), "attributes");
-  config = normalizeMicdnConfig(jsonGet(attrs, "config"));
-  return true;
+/// 一份配置的回源入口：`devRoot` 加固定后缀（`/maven`、`/npm`、`/native`）。
+/// 根地址为空时返回空，表示该通道只发本地内容、不代理上游。
+private string upstreamUrl(Json config, string suffix) {
+  auto root = field(config, "devRoot");
+  return root.length > 0 ? root ~ suffix : "";
 }
 
 /// 渲染 Project 的 micdn.xml；`projectQualifiedName` / `projectKey` 用于生成唯一的 blob bucket。
 /// maskSecrets=true 时只用于页面预览，bucket key 保留首尾各两个字符。
-/// `remoteUrl` 由下载请求的 origin 推导，不进入 Project 配置；`upstreamDevToken` / `upstreamSnapshotToken`
-/// 来自 bashub 全局配置 `<snapshot download-token>`，不落库、不进 Project 配置；maven/npm 共用。
+/// `upstreamDevToken` / `upstreamSnapshotToken` 来自 bashub 全局配置 `<snapshot download-token>`，
+/// 不落库、不进 Project 配置；maven/npm 共用。
 ///
-/// 安全边界：令牌会附加到**所有非空的** `<dev>` / `<snapshot>` 上游。配置者必须保证这两个上游
-/// 指向中心 micdn（或会补同值鉴权的反代）；不要把外部 registry 配成 dev/snapshot 上游，否则会把
+/// 开发版上游根地址来自配置 `devRoot`：maven SNAPSHOT、npm 开发版、native 中心上游分别是它加固定
+/// 后缀 `/maven`、`/npm`、`/native`，页面只编辑根地址，三个地址不在请求时按 origin 推导。
+///
+/// 安全边界：令牌会附加到**所有非空的** `<dev>` / `<snapshot>` / `<native>` 上游。配置者必须保证
+/// 开发版上游根地址指向中心 micdn（或会补同值鉴权的反代）；不要把外部 registry 配成开发版上游根地址，否则会把
 /// 中心读令牌发给外部。
 string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string projectQualifiedName,
-    string projectKey, bool maskSecrets = false, string remoteUrl = "",
-    string upstreamDevToken = "", string upstreamSnapshotToken = "",
-    string nativeRemoteDefault = "") {
-  auto config = normalizeMicdnConfig(rawConfig);
+    string projectKey, bool maskSecrets = false, string upstreamDevToken = "",
+    string upstreamSnapshotToken = "") {
+  // 传入的可以是项目级 + 节点级拼好的完整配置，也可以是旧版扁平的节点配置。
+  auto config = composeMicdnConfig(normalizeMicdnSettings(rawConfig), normalizeMicdnConfig(rawConfig));
   validateMicdnConfig(config);
+  validateMicdnSettings(config);
   validateBlobIdentity(projectQualifiedName, projectKey);
 
   BoundComponent[] staticBundles;
@@ -453,8 +489,9 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
   putAttr(xml, "log-file", "/var/log/micdn/micdn.log");
   xml.put(">\n");
 
-  auto maven = jsonGet(config, "maven");
-  xml.put("  <maven");
+  if (micdnCapability(config, "maven")) {
+    auto maven = jsonGet(config, "maven");
+    xml.put("  <maven");
     putAttr(xml, "base", defaultRepoBase(config, "/maven"));
     xml.put(">\n");
     auto remotes = textList(jsonGet(maven, "remotes"));
@@ -465,18 +502,20 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
       putAttr(xml, "url", url);
       xml.put("/>\n");
     }
-    // SNAPSHOT 上游由管理台按当前 origin 写入配置，渲染时直接使用，不在请求时猜测代理地址。
-    auto snapshot = field(maven, "snapshotRemote").strip;
+    // SNAPSHOT 上游固定为「开发版上游根地址 + /maven」；根地址为空时不配置快照通道。
+    auto snapshot = upstreamUrl(config, "/maven");
     if (snapshot.length > 0) {
       xml.put("    <snapshot");
       putAttr(xml, "remote", snapshot);
       putAttr(xml, "token", maskSecrets && upstreamSnapshotToken.length > 0 ? "********" : upstreamSnapshotToken);
       xml.put("/>\n");
     }
-  xml.put("  </maven>\n");
+    xml.put("  </maven>\n");
+  }
 
-  auto npm = jsonGet(config, "npm");
-  xml.put("  <npm");
+  if (micdnCapability(config, "npm")) {
+    auto npm = jsonGet(config, "npm");
+    xml.put("  <npm");
     putAttr(xml, "base", defaultRepoBase(config, "/npm"));
     xml.put(">\n");
     auto npmRemotes = textList(jsonGet(npm, "remotes"));
@@ -487,34 +526,42 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
       putAttr(xml, "url", url);
       xml.put("/>\n");
     }
-    auto dev = field(npm, "devRemote");
+    // 开发版上游固定为「开发版上游根地址 + /npm」；根地址为空时不配置开发版通道。
+    auto dev = upstreamUrl(config, "/npm");
     if (dev.length > 0) {
       xml.put("    <dev");
       putAttr(xml, "remote", dev);
       putAttr(xml, "token", maskSecrets && upstreamDevToken.length > 0 ? "********" : upstreamDevToken);
       xml.put("/>\n");
     }
-  xml.put("  </npm>\n");
+    xml.put("  </npm>\n");
+  }
 
-  auto nativeCfg = jsonGet(config, "native");
-  xml.put("  <native");
+  // native 中心上游固定为「开发版上游根地址 + /native」；根地址为空时不配置。
+  if (micdnCapability(config, "native")) {
+    auto nativeRemote = upstreamUrl(config, "/native");
+    xml.put("  <native");
     putAttr(xml, "base", defaultRepoBase(config, "/native"));
-    if (nativeRemoteDefault.length == 0) {
+    if (nativeRemote.length == 0) {
       xml.put("/>\n");
     } else {
       xml.put(">\n");
       xml.put("    <remote");
-      putAttr(xml, "url", nativeRemoteDefault);
+      putAttr(xml, "url", nativeRemote);
       if (upstreamSnapshotToken.length > 0)
         putAttr(xml, "token", maskSecrets ? "********" : upstreamSnapshotToken);
       xml.put("/>\n");
       xml.put("  </native>\n");
     }
+  }
 
   auto auth = jsonGet(config, "auth");
   auto publishKey = field(auth, "publishKey");
   auto downloadKey = field(auth, "downloadKey");
-  if (publishKey.length > 0 || downloadKey.length > 0) {
+  // auth 只服务 maven/npm/native 的读写；三个仓库都没开时不生成空壳鉴权段。
+  auto repoEnabled = micdnCapability(config, "maven") || micdnCapability(config, "npm")
+      || micdnCapability(config, "native");
+  if (repoEnabled && (publishKey.length > 0 || downloadKey.length > 0)) {
     auto publish = maskSecrets && publishKey.length > 0 ? "********" : publishKey;
     auto download = maskSecrets && downloadKey.length > 0 ? "********" : downloadKey;
     xml.put("  <auth");
@@ -526,6 +573,7 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
     xml.put("/>\n");
   }
 
+  // Blob 是整 Project 共用的存储：bucket 身份来自 Project key，不按节点开关。
   auto blob = jsonGet(config, "blob");
   auto key = projectKey.strip;
   if (key.length > 0) {
@@ -540,7 +588,6 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
     xml.put("  </blob>\n");
   }
 
-  auto staticCfg = jsonGet(config, "static");
   if (staticBundles.length > 0) {
     xml.put("  <static");
     putAttr(xml, "base", defaultRepoBase(config, "/asset"));
@@ -603,8 +650,10 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
     xml.put("  </www>\n");
   }
 
+  // prune 只清理 maven SNAPSHOT 与 npm 开发版的旧版本；两个仓库都没开时没有可清理的内容。
   auto prune = jsonGet(config, "prune");
-  if (prune.type == Json.Type.object) {
+  if (prune.type == Json.Type.object
+      && (micdnCapability(config, "maven") || micdnCapability(config, "npm"))) {
     xml.put("  <prune");
     putAttr(xml, "at", field(prune, "at").length > 0 ? field(prune, "at") : "03:30");
     putAttr(xml, "npm-dev-keep", to!string(numberField(prune, "npmDevKeep", 1)));
@@ -617,7 +666,7 @@ string renderMicdnXml(Json rawConfig, const BoundComponent[] components, string 
 }
 
 /// 页面聚合：每份配置（脱敏）、绑定、endpoint 与预览 XML，组件目录只返回一次。
-Json micdnProjectDocument(const MicdnProjectView view, string remoteUrl = "",
+Json micdnProjectDocument(const MicdnProjectView view,
     string upstreamDevToken = "", string upstreamSnapshotToken = "") {
   auto doc = Json.emptyObject;
   doc["project"] = view.project;
@@ -664,11 +713,12 @@ Json micdnProjectDocument(const MicdnProjectView view, string remoteUrl = "",
     item["bindings"] = Json(bindings);
 
     auto projectName = jsonText(view.project["qualifiedName"]);
-    item["xml"] = Json(renderMicdnXml(record.config, record.components, projectName, view.projectKey,
-        true, remoteUrl, upstreamDevToken, upstreamSnapshotToken));
+    item["xml"] = Json(renderMicdnXml(composeMicdnConfig(view.settings, record.config),
+        record.components, projectName, view.projectKey, true, upstreamDevToken, upstreamSnapshotToken));
     configs ~= item;
   }
   doc["configs"] = Json(configs);
+  doc["settings"] = sanitizeMicdnSettings(view.settings);
 
   Json[] catalog;
   foreach (ref resource; view.catalog)
@@ -710,7 +760,7 @@ void saveMicdnConfig(Store store, Registry reg, string projectId, string configI
   auto rawConfig = jsonGet(body, "config");
   if (rawConfig.type != Json.Type.object)
     throw new MicdnConfigException("config", "缺少 config 对象");
-  auto config = normalizeMicdnConfig(mergeMicdnSecrets(rawConfig, old.config));
+  auto config = normalizeMicdnConfig(rawConfig);
   validateMicdnConfig(config);
   validateBlobIdentity(attributeText(project["data"], "qualifiedName"), attributeText(project["data"], "key"));
 
@@ -731,6 +781,24 @@ void saveMicdnConfig(Store store, Registry reg, string projectId, string configI
     registered ~= Json(component.componentId);
   values["components"] = Json(registered);
   store.updateColumns(reg.find("micdn-configs"), configId, values);
+}
+
+/// 保存项目级 Micdn 设置；仓库上游、仓库鉴权、Blob 与清理策略一份 Project 只有一份。
+void saveMicdnSettings(Store store, Registry reg, string projectId, Json body) {
+  Json project;
+  if (!store.fetch(reg.find("projects"), projectId, Query.init, project))
+    throw new MicdnConfigException("project", "Project 不存在: " ~ projectId);
+
+  auto rawConfig = jsonGet(body, "config");
+  if (rawConfig.type != Json.Type.object)
+    throw new MicdnConfigException("config", "缺少 config 对象");
+  auto existing = readMicdnSettings(store, reg, projectId);
+  auto settings = normalizeMicdnSettings(mergeMicdnSecrets(rawConfig, existing));
+  validateMicdnSettings(settings);
+
+  Row values;
+  values["config"] = settings;
+  store.upsertColumns(reg.find("micdn-settings"), projectId, values);
 }
 
 /// 删除一份配置；endpoint 本身保留，只是不再暴露 micdn。
@@ -868,11 +936,24 @@ Json plainComponent(Json resource) {
   return item;
 }
 
+/// 能力开关：缺省或非布尔时按默认（全开）处理；只归一属于该层的能力。
+private void normalizeCapabilities(Json source, ref Json result, const string[] names) {
+  auto section = objectAt(source, "capabilities");
+  auto target = jsonGet(result, "capabilities");
+  foreach (name; names)
+    target[name] = Json(flag(section, name, flag(target, name, true)));
+  result["capabilities"] = target;
+}
+
+/// 仓库能力是否开启（项目级设置）；关闭的通道不下发也不暴露。
+bool micdnCapability(Json config, string name) {
+  return flag(jsonGet(config, "capabilities"), name, true);
+}
+
 private void normalizeMaven(Json source, ref Json result) {
   auto section = objectAt(source, "maven");
   auto target = jsonGet(result, "maven");
   target["remotes"] = stringArrayJson(normalizeRemotes(jsonGet(section, "remotes")));
-  target["snapshotRemote"] = Json(stripTrailingSlash(field(section, "snapshotRemote")));
   result["maven"] = target;
 }
 
@@ -880,14 +961,7 @@ private void normalizeNpm(Json source, ref Json result) {
   auto section = objectAt(source, "npm");
   auto target = jsonGet(result, "npm");
   target["remotes"] = stringArrayJson(normalizeRemotes(jsonGet(section, "remotes")));
-  target["devRemote"] = Json(stripTrailingSlash(field(section, "devRemote")));
   result["npm"] = target;
-}
-
-private void normalizeNative(Json source, ref Json result) {
-  auto section = objectAt(source, "native");
-  auto target = jsonGet(result, "native");
-  result["native"] = target;
 }
 
 private void normalizeAuth(Json source, ref Json result) {
@@ -949,7 +1023,8 @@ private Json normalizeSource(Json source, string fieldName) {
   return result;
 }
 
-private void validateMicdnConfig(Json config) {
+/// 节点级配置校验：只有监听地址。
+void validateMicdnConfig(Json config) {
   auto listen = field(config, "listen");
   auto colon = listen.lastIndexOf(':');
   if (colon <= 0) {
@@ -962,18 +1037,22 @@ private void validateMicdnConfig(Json config) {
   } catch (ConvException e) {
     throw new MicdnConfigException("listen", "listen 端口必须是数字");
   }
+}
 
-  auto maven = jsonGet(config, "maven");
-  defaultRepoBase(config, "/maven");
+/// 项目级设置校验：仓库上游、开发版根地址与两个大小上限。
+void validateMicdnSettings(Json settings) {
+  auto devRoot = field(settings, "devRoot");
+  if (devRoot.length > 0 && devRoot.indexOf("://") <= 0)
+    throw new MicdnConfigException("devRoot", "开发版上游根地址必须是完整 URL: " ~ devRoot);
+
+  auto maven = jsonGet(settings, "maven");
   validateRemotes(jsonGet(maven, "remotes"), "maven.remotes");
-  auto npm = jsonGet(config, "npm");
-  defaultRepoBase(config, "/npm");
+  auto npm = jsonGet(settings, "npm");
   validateRemotes(jsonGet(npm, "remotes"), "npm.remotes");
-  defaultRepoBase(config, "/native");
 
-  auto auth = jsonGet(config, "auth");
+  auto auth = jsonGet(settings, "auth");
   validateSize(field(auth, "maxSize"), "auth.maxSize");
-  auto blob = jsonGet(config, "blob");
+  auto blob = jsonGet(settings, "blob");
   validateSize(field(blob, "maxSize"), "blob.maxSize");
 }
 
@@ -991,15 +1070,19 @@ private string defaultRepoBase(Json config, string defaultSubDir) {
 }
 
 
+/// 节点级配置不含密钥，原样（已归一）返回。
 private Json sanitizeConfig(Json config) {
-  auto result = copyJson(config);
+  return copyJson(config);
+}
+
+/// 项目级设置：鉴权只回 key 是否已设置，不回明文。
+private Json sanitizeMicdnSettings(Json settings) {
+  auto result = copyJson(settings);
   auto auth = jsonGet(result, "auth");
-  auto publishSet = field(auth, "publishKey").length > 0;
-  auto downloadSet = field(auth, "downloadKey").length > 0;
   auto clean = Json.emptyObject;
   clean["maxSize"] = jsonGet(auth, "maxSize");
-  clean["publishKeySet"] = Json(publishSet);
-  clean["downloadKeySet"] = Json(downloadSet);
+  clean["publishKeySet"] = Json(field(auth, "publishKey").length > 0);
+  clean["downloadKeySet"] = Json(field(auth, "downloadKey").length > 0);
   result["auth"] = clean;
   return result;
 }

@@ -103,15 +103,18 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
   `micdn.xml` 的 `<snapshot token>` 与 `<dev token>`，不进入数据库、管理台不展示/不可编辑。
   该上游必须指向中心 micdn 或补同值鉴权的反代，避免把令牌发给外部 registry。
 
-- 新增人工 reload（Project 详情页 Micdn 卡片上的「Reload micdn」按钮）：
+- 新增人工 reload，按节点发起（Project 详情页 Micdn 卡片每行一个「Reload」）：
 
   ```text
+  POST /api/bashub/micdn/projects/{id}/hosts/{host}/reload
+  POST /api/bashub/micdn/projects/{id}/configs/{configId}/reload
   POST /api/bashub/micdn/projects/{id}/reload
   ```
 
-  按 `config.servers[].host` 找在线 agent，下发 `micdn:reload`；agent 用 Project key 拉取
-  `micdn.xml`，交给本机 root oneshot 校验、原子安装并 restart micdn。不依赖管理端口，因此
-  micdn 停止时也能应用。不自动执行。
+  节点必须已登记在该 Project 的某份配置里，否则 404；只会向该节点发 `micdn:reload`。
+  按 `config.servers[].host` 找在线 agent，agent 用 Project key 拉取 `micdn.xml`，交给本机
+  root oneshot 校验、原子安装并 restart micdn。不依赖管理端口，因此 micdn 停止时也能应用。
+  不自动执行。
 
 ### 代理应用
 
@@ -127,7 +130,8 @@ micdn.xml 负责中心上游、SNAPSHOT/NPM dev 和 native 回源。
   `basctl proxy apply --bundle`，保留校验、原子替换、reload 和回滚。
 
 - Project 详情页代理卡片增加「应用到节点」按钮，带确认和失败节点提示；目标节点未全部在线时按钮禁用。
-- Project 详情页 Micdn 卡片增加「Reload micdn」；登记节点未全部在线时禁用。
+- Project 详情页 Micdn 卡片把节点列成表格（节点 IP、监听、endpoint、运行状态），每行单独
+  「Reload」，只对 agent 在线的节点可用；原来一次 reload 全部节点的按钮已移除。
 - Project 详情页 BAS 服务卡片增加「打开监控」，带当前 Project 跳到在线节点页。
 - 详情页统一为“标题 + 返回链接 + 右侧操作按钮”的单行标题结构，返回链接不再单独占用一行；组件/构件详情页移除重复返回按钮。
 - Project 详情页「节点与服务」改为表格，运行中在上、已停止在下；列包含节点、群集、服务、HTTP 端口、堆和状态。
@@ -270,13 +274,19 @@ Host 的详细系统版本、CPU 型号和体系结构不再单独占字段，�
 
 组件、构件、Project 详情的事实项改为左侧标题、右侧内容；组件目录增加实际版本列，组件详情的部署表改用紧凑常规表格，jar/npm 版本取真实坐标而不是整段 ref。
 
-### 仓库固定启用
+### 仓库启用
 
-Maven、NPM、Native 固定启用，配置页不再提供“是否启用”开关；旧 `declared` 字段会在下一次保存时被归一化丢弃。
+Maven、NPM、Native 旧的 `declared` 字段已丢弃，改由项目级 `settings.capabilities` 统一开关（见下面「能力」）。
 
-### Micdn 配置页布局
+### Micdn 项目级设置
 
-Blob 存储并入「基础」页，不再单独占一个页签；不可修改的默认值（home、日志、bucket 身份、Blob 目录、公开读取）写在各自标题行中。仓库鉴权的「生成/重新生成」按钮移到下载密钥输入框下方。
+仓库能力开关（maven/npm/native）、仓库上游（开发版根地址 + Maven/NPM 正式版上游）、仓库鉴权、
+Blob 上传上限与清理策略从每份节点配置提升为项目级一份 `MicdnSettings`：一份 Project 里所有
+Micdn 节点共用同一套仓库能力、同一套上游、同一个下载 key、同一个 blob 上限和清理时间。
+节点配置只保留 `listen`，管理台把项目级设置放到独立的
+`/micdn/projects/:id/config` 页。存储表为 `bas.cfg_micdn_settings`（`project_id` 主键 + `config`），
+迁移 `20261209-02-micdn-settings.sql` 从同一 Project 里 `id` 最小的那份配置取值，其他配置里的
+这些字段丢弃。节点配置此后只有监听地址；绑定组件、static/www 与 Blob 也都不再按节点开关。
 
 ### Micdn home 固定
 
@@ -287,20 +297,53 @@ Micdn 的 `home` 固定为 `~`，maven/npm/native/static/www 的 base 固定为 
 Micdn 的日志文件固定为 `/var/log/micdn/micdn.log`，日志级别固定为 `info`，下发的 `micdn.xml`
 始终写 `log-file="/var/log/micdn/micdn.log"`；配置页不再提供日志文件、console 或日志级别选项。
 
-### Micdn 配置页合并
+### Micdn 编辑拆成配置与部署两页
 
-Maven / NPM / Native 合并到「基础」页的一个紧凑「仓库」区块：每行一个仓库，Maven 保留正式版
-上游和只读 SNAPSHOT 上游，NPM 保留正式版/开发版上游，Native 保留启用开关和只读中心 `/native`
-上游；输入区压缩为两行，单独的「Maven / NPM / Native」页签移除。
+Micdn 编辑分成两个独立路由，旧地址 `/micdn/projects/:id` 跳到部署页：
+
+- `/micdn/projects/:id/config`「编辑配置」：Maven/NPM/Native 能力开关、开发版上游根地址、
+  仓库上传大小上限、Blob 上传上限、仓库鉴权、Maven/NPM 正式版上游、清理策略；
+- `/micdn/projects/:id/deploy`「编辑部署」：配置切换、节点与 endpoint、监听地址、
+  Static/WWW 组件绑定、脱敏 `micdn.xml` 预览。
+
+SNAPSHOT、NPM 开发版、Native 中心三个上游都由根地址加固定后缀派生，不在界面单独展示。
+部署页不设节点能力开关：Static/WWW 绑定组件即生效，Blob 由 Project key 决定。
+
+### 能力
+
+只有仓库通道有开关：项目级 `settings.capabilities` 管 `maven`、`npm`、`native`，默认打开；
+关闭后不下发对应 `micdn.xml` 段，也不在 endpoint 上暴露 `/maven`、`/npm`、`/native`，
+`server.xml` 只汇集打开了 maven/native 的节点。
+
+static/www/Blob 不再有开关，由实际配置决定：绑定了 `static_bundle` / `www_doc` 组件就下发
+`<static>` / `<www>` 并暴露 `/static`、`/asset`、`/www` 与文档挂载路径；Project 有 key 就下发
+`<blob>` 并暴露 `/blob`，Blob 是整 Project 共用的存储。旧节点配置里的
+`capabilities.static/www/blob` 在迁移时丢弃。
+
+### 开发版上游根地址
+
+SNAPSHOT、NPM 开发版、Native 中心三个上游都由项目级「开发版上游根地址」（`settings.devRoot`）
+加固定后缀派生，后缀不可编辑：
+
+| 通道 | XML | 地址 |
+|------|-----|------|
+| Maven SNAPSHOT | `<maven><snapshot remote>` | 根地址 + `/maven` |
+| NPM 开发版 | `<npm><dev remote>` | 根地址 + `/npm` |
+| Native 中心 | `<native><remote url>` | 根地址 + `/native` |
+
+根地址为空时不写这三个上游（只发本地内容、不回源）。此前按浏览器 origin 写入
+`maven.snapshotRemote`、`npm.devRemote`，Native 再按请求 origin 现算 `/native`，反向代理后面
+可能对不上；现在只认配置里的根地址。迁移 `20261209-01-micdn-dev-root.sql` 从旧
+`maven.snapshotRemote` 反推根地址，并删除 `maven.snapshotRemote`、`npm.devRemote`。
 
 ### 默认上游恢复
 
-Maven/NPM 正式版上游 label 旁提供「恢复默认」按钮，分别填入 central + aliyun 和
+Maven/NPM 正式版上游行标题右侧提供「恢复默认」按钮，分别填入 central + aliyun 和
 npmmirror + npmjs；仍需保存后生效。
 
 ### Native 上游
 
-启用 Native 时，下发的 `micdn.xml` 写入中心 `{origin}/native` 上游：
+配置了开发版上游根地址时，下发的 `micdn.xml` 写入中心 `<根地址>/native` 上游：
 
 ```xml
 <native base="{micdn.home}/native">
@@ -308,8 +351,8 @@ npmmirror + npmjs；仍需保存后生效。
 </native>
 ```
 
-本地 micdn 缺失 native 文件时按完整路径回源并缓存；目录列表仍来自本地。Micdn 配置页的
-Native 行显示只读中心 `/native` 上游。
+本地 micdn 缺失 native 文件时按完整路径回源并缓存；目录列表仍来自本地。Micdn 配置页不再显示
+Native 的派生地址，只在开发版上游根地址下提示后缀固定。
 
 ### NPM 正式版默认上游
 
@@ -318,9 +361,8 @@ NPM 正式版 remotes 为空时默认写 `https://registry.npmmirror.com` 和
 
 ### NPM 开发版上游
 
-NPM 开发版上游与 Maven SNAPSHOT 一致：Micdn 配置页只读展示当前 origin 的 `/npm`，保存到
-`npm.devRemote`；下发 `micdn.xml` 时直接使用该存储值，并继续带中心下载 token，不再允许自定义
-开发版上游。
+NPM 开发版上游与 Maven SNAPSHOT 一致：由「开发版上游根地址」加 `/npm` 派生，界面不单独展示；
+下发 `micdn.xml` 时继续带中心下载 token，不再允许自定义开发版上游。
 
 ### Micdn 仓库目录
 
@@ -342,9 +384,8 @@ maven/npm/native/www/static 的 `base` 固定为 `{micdn.home}/maven`、`{micdn.
 - 下载 key 缺失时生成 `qualifiedName.<随机串>`，保存到 Project 的 Micdn `<auth download-key>`，
   同时下发到 `micdn.xml` 和 server.xml；Micdn 配置页的下载密钥旁提供「生成/重新生成」按钮，
   重新生成旧 key 会失效。
-- 下发的 micdn.xml 在正式版 remotes 为空时默认 central + aliyun；Micdn 配置页把当前 origin 的
-  `/maven` 保存到 `maven.snapshotRemote`，下发时直接使用存储值并带中心下载 token，不再在请求时
-  猜测代理地址。
+- 下发的 micdn.xml 在正式版 remotes 为空时默认 central + aliyun；SNAPSHOT 上游由配置里的
+  开发版上游根地址加 `/maven` 派生，并带中心下载 token，不再按请求 origin 猜测。
 - Project 的 `remoteRepo` 字段、表单和数据库列移除。
 
 ### Server 开机自启
@@ -380,8 +421,11 @@ maven/npm/native/www/static 的 `base` 固定为 `{micdn.home}/maven`、`{micdn.
 ## 升级
 
 - 数据库有迁移：按 `db/postgresql/migrate/` 的文件顺序执行；本版本新增 `20261124-01`、`20261124-02`、
-  `20261125-01`、`20261127-01`、`20261127-02`、`20261128-01`、`20261128-02`、`20261128-03`
-  （组件版本缓存、打包类型去 `bin`、代理应用状态、手工启停记录、引擎删除 `project_id` 等）。
+  `20261125-01`、`20261127-01`、`20261127-02`、`20261128-01`、`20261128-02`、`20261128-03`、
+  `20261201-01`、`20261209-01`、`20261209-02`
+  （组件版本缓存、打包类型去 `bin`、代理应用状态、手工启停记录、引擎删除 `project_id`、
+  Micdn 多配置与项目级设置等）。`20261209-02` 建 `cfg_micdn_settings` 并把仓库/鉴权/Blob 从
+  节点配置搬到项目级，**先跑迁移再启动新版 bashub**。
 - 本地 micdn 需要 **micdn 0.4.2** 及以上，才能使用 native `<remote>` 和 SNAPSHOT 上传自动 metadata；
   旧 micdn 会忽略这些新配置，native 缺失仍 404。
 - `basctl proxy` 应升级到 0.0.3 及以上，使用 ZIP bundle；`proxy:apply` 还需要对应版本的
@@ -394,7 +438,7 @@ maven/npm/native/www/static 的 `base` 固定为 `{micdn.home}/maven`、`{micdn.
 ## 验证
 
 ```text
-dub test: 35 modules passed（有 haproxy 时额外执行 haproxy -c）
+dub test: 36 modules passed（有 haproxy 时额外执行 haproxy -c）
 vue-tsc --noEmit: 通过
 pnpm build:web: 通过
 ```

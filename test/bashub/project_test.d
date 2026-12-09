@@ -11,9 +11,10 @@ module test.bashub.project_test;
 
 import test.bashub.fixture : testDao;
 import bashub.project.distribution : loadProjectData;
-import bashub.project.micdnconfig : BoundComponent, MicdnConfigException, MicdnState, defaultMicdnConfig,
-  loadMicdnState, maskSecret, normalizeComponentSpec,
-  normalizeMicdnConfig, micdnServerBases, renderMicdnXml;
+import bashub.project.micdnconfig : BoundComponent, MicdnConfigException, MicdnState,
+  composeMicdnConfig, defaultMicdnConfig, defaultMicdnSettings, loadMicdnState, maskSecret,
+  micdnServerBases, normalizeComponentSpec, normalizeMicdnConfig, normalizeMicdnSettings,
+  renderMicdnXml;
 import bashub.project.proxy : ProxyBackend, ProxyModel, ProxyServer, ProxyWebapp, renderHaproxy, renderHaproxyMap, renderHaproxyMapForEndpoint, renderProxy, renderProxyForEndpoint;
 import bashub.project.resolver : ProjectContext, findProject, ipHeaderAddresses, matchHostIp,
   resolveHostProject, resolveSetlineProject;
@@ -281,11 +282,14 @@ unittest {
 
   MicdnState state;
   assert(loadMicdnState(store, reg, "18001", state));
-  // maven/npm/native 的 base 不可配置，即使旧配置塞了值也必须落回 home 下的默认目录。
-  state.config["maven"]["base"] = Json("/tmp/not-micdn");
-  auto xml = renderMicdnXml(state.config, state.components,
+  // maven/npm/native 的 base 不可配置，即使旧设置塞了值也必须落回 home 下的默认目录。
+  auto settings = state.settings;
+  settings["maven"]["base"] = Json("/tmp/not-micdn");
+  auto xml = renderMicdnXml(composeMicdnConfig(settings, state.config), state.components,
       attributeText(project.data, "qualifiedName"), attributeText(project.data, "key"));
   assert(xml.canFind(`<maven base="~/maven">`));
+  assert(xml.canFind(`<snapshot remote="http://hub.example.com/maven"/>`));
+  assert(xml.canFind(`<dev remote="http://hub.example.com/npm"/>`));
   assert(!xml.canFind("/tmp/not-micdn"));
   assert(xml.canFind(`<static base="~/asset">`));
   assert(xml.canFind(`<jar gav="org.beangle.bashub:bas-web:0.0.8"/>`));
@@ -295,16 +299,45 @@ unittest {
   assert(xml.canFind(`<bucket name="openurp.prod" key="fedcba9876543210fedcba9876543210"/>`));
 }
 
-@("micdn render always includes the three repositories")
+@("micdn render omits disabled repositories and unconfigured sections")
+unittest {
+  auto config = defaultMicdnConfig();
+  // 仓库能力在项目级设置里，平铺的旧配置按同一份规则归一。
+  config["capabilities"] = Json(["maven": Json(false), "npm": Json(false), "native": Json(false)]);
+  auto xml = renderMicdnXml(config, [], "", "");
+  assert(xml.canFind(`<micdn listen="0.0.0.0:8888" home="~" log-file="/var/log/micdn/micdn.log">`));
+  // 没有绑定组件、没有 Project key 时，static/www/blob 也不出现。
+  foreach (section; ["maven", "npm", "native", "auth", "static", "www", "blob", "prune"])
+    assert(!xml.canFind("<" ~ section), section ~ "\n" ~ xml);
+}
+
+@("micdn static and www appear once components are bound")
+unittest {
+  auto config = defaultMicdnConfig();
+  auto spec = parseJsonString(`{"sources":[{"kind":"jar","ref":"org.example:demo:1.0.0"}]}`);
+  BoundComponent[] components = [
+    BoundComponent("", "1", "static_bundle", "demo", "demo", spec),
+  ];
+  auto xml = renderMicdnXml(config, components, "prod", "key");
+  assert(xml.canFind(`<static base="~/asset">`));
+  assert(xml.canFind(`<bundle name="demo">`));
+  assert(!xml.canFind("<www"));
+}
+
+@("micdn render includes enabled repositories by default")
 unittest {
   auto xml = renderMicdnXml(defaultMicdnConfig(), [], "", "");
-  assert(xml.canFind(`<micdn listen="0.0.0.0:8888" home="~" log-file="/var/log/micdn/micdn.log">`));
-  assert(xml.canFind(`<prune at="03:30" npm-dev-keep="1" maven-snapshot-keep="1"/>`));
   assert(xml.canFind(`<maven base="~/maven">`));
   assert(xml.canFind(`<npm base="~/npm">`));
   assert(xml.canFind(`<native base="~/native"/>`));
-  foreach (section; ["auth", "static", "www", "blob"])
-    assert(!xml.canFind("<" ~ section), section ~ "\n" ~ xml);
+  assert(xml.canFind(`<prune at="03:30" npm-dev-keep="1" maven-snapshot-keep="1"/>`));
+
+  auto config = defaultMicdnConfig();
+  config["capabilities"] = Json(["npm": Json(false), "native": Json(false)]);
+  xml = renderMicdnXml(config, [], "", "");
+  assert(xml.canFind(`<maven base="~/maven">`));
+  assert(!xml.canFind("<npm"));
+  assert(!xml.canFind("<native"));
 }
 @("micdn ignores a legacy home and always uses ~")
 unittest {
@@ -363,16 +396,18 @@ unittest {
   assert(maskSecret("") == "");
 }
 
-@("micdn blob follows the project key")
+@("micdn blob follows the project key only")
 unittest {
-  auto xml = renderMicdnXml(defaultMicdnConfig(), [], "prod", "secret-key");
+  auto config = defaultMicdnConfig();
+  auto xml = renderMicdnXml(config, [], "prod", "secret-key");
   assert(xml.canFind(`<blob base="~/blob" max-size="100M">`));
   assert(xml.canFind(`<bucket name="prod" key="secret-key"/>`));
 
-  auto masked = renderMicdnXml(defaultMicdnConfig(), [], "prod", "secret-key", true);
+  auto masked = renderMicdnXml(config, [], "prod", "secret-key", true);
   assert(masked.canFind(`<bucket name="prod" key="se**ey"/>`));
 
-  auto withoutKey = renderMicdnXml(defaultMicdnConfig(), [], "prod", "");
+  // Blob 是整 Project 共用的存储，只有 Project 没有 key 时才不生成。
+  auto withoutKey = renderMicdnXml(config, [], "prod", "");
   assert(!withoutKey.canFind("<blob"));
 }
 
@@ -508,7 +543,7 @@ unittest {
   assert(renderHaproxyMap(model).canFind("/m/edu/learning  farm"));
 }
 
-@("micdn server emits fixed static and blob routes") unittest {
+@("micdn server exposes enabled capabilities only") unittest {
   auto reg = hubRegistry();
   auto store = createHubStore(reg, testDao(reg));
   auto config = defaultMicdnConfig();
@@ -528,29 +563,49 @@ unittest {
   assert(!map.canFind("/std/spa  micdn"));
 }
 
+@("micdn server omits routes for disabled repositories and unbound components") unittest {
+  auto reg = hubRegistry();
+  auto store = createHubStore(reg, testDao(reg));
+  auto config = defaultMicdnConfig();
+  config["listen"] = Json("0.0.0.0:8888");
+  // 解除全部组件绑定：static/www 没有可下发的组件，对应路径不再暴露。
+  assert(store.updateColumns(reg.find("micdn-configs"), "18001",
+      ["config": config, "components": Json.emptyArray]));
+  // 仓库能力在项目级设置里，这里只保留 npm；Blob 由 Project key 决定，仍在。
+  auto settings = defaultMicdnSettings();
+  settings["capabilities"]["maven"] = Json(false);
+  settings["capabilities"]["native"] = Json(false);
+  assert(store.updateColumns(reg.find("micdn-settings"), "1002", ["config": settings]));
+  ProjectContext project;
+  assert(findProject(reg, store, "openurp.prod", project));
+  auto map = renderHaproxyMapForEndpoint(store, reg, project, "edge-ip");
+  assert(map.canFind("/npm  micdn"));
+  assert(map.canFind("/blob  micdn"));
+  foreach (path; ["/maven", "/native", "/static", "/asset", "/www"])
+    assert(!map.canFind(path ~ "  micdn"), path ~ "\n" ~ map);
+}
+
 
 @("micdn render writes global upstream tokens and masks them in preview")
 unittest {
   auto config = defaultMicdnConfig();
-  config["maven"]["snapshotRemote"] = Json("https://hub.example/maven");
-  config["npm"]["devRemote"] = Json("http://central/npm");
+  config["devRoot"] = Json("https://hub.example");
 
-  auto xml = renderMicdnXml(config, [], "", "", false, "", "dev-token", "snap-token");
+  auto xml = renderMicdnXml(config, [], "", "", false, "dev-token", "snap-token");
   assert(xml.canFind(`<snapshot remote="https://hub.example/maven" token="snap-token"/>`));
-  assert(xml.canFind(`<dev remote="http://central/npm" token="dev-token"/>`));
+  assert(xml.canFind(`<dev remote="https://hub.example/npm" token="dev-token"/>`));
 
-  auto masked = renderMicdnXml(config, [], "", "", true, "", "dev-token", "snap-token");
+  auto masked = renderMicdnXml(config, [], "", "", true, "dev-token", "snap-token");
   assert(masked.canFind(`token="********"`));
   assert(!masked.canFind("dev-token"));
   assert(!masked.canFind("snap-token"));
 }
 
 
-@("micdn render defaults formal remotes and uses stored snapshot") unittest {
+@("micdn derives the three upstreams from the configured root") unittest {
   auto config = defaultMicdnConfig();
-  config["maven"]["snapshotRemote"] = Json("https://hub.example/maven");
-  auto xml = renderMicdnXml(config, [], "prod", "key", false, "",
-      "", "snap-token", "https://hub.example/native");
+  config["devRoot"] = Json("https://hub.example/");
+  auto xml = renderMicdnXml(config, [], "prod", "key", false, "", "snap-token");
   assert(xml.canFind(`<remote url="https://repo1.maven.org/maven2"/>`));
   assert(xml.canFind(`<remote url="https://maven.aliyun.com/nexus/content/groups/public"/>`));
   assert(xml.canFind(`<snapshot remote="https://hub.example/maven" token="snap-token"/>`));
@@ -558,6 +613,22 @@ unittest {
   assert(xml.canFind(`<remote url="https://registry.npmjs.org"/>`));
   assert(xml.canFind(`<native base="~/native">`));
   assert(xml.canFind(`<remote url="https://hub.example/native" token="snap-token"/>`));
+}
+
+@("micdn omits snapshot, dev and native upstreams when the root is empty") unittest {
+  auto xml = renderMicdnXml(defaultMicdnConfig(), [], "", "");
+  assert(!xml.canFind("<snapshot"));
+  assert(!xml.canFind("<dev"));
+  assert(xml.canFind(`<native base="~/native"/>`));
+}
+
+@("micdn rejects an upstream root without scheme") unittest {
+  auto config = defaultMicdnConfig();
+  config["devRoot"] = Json("hub.example.com");
+  auto error = expectConfigError({
+    renderMicdnXml(config, [], "", "");
+  });
+  assert(error.field == "devRoot");
 }
 
 
@@ -570,29 +641,40 @@ unittest {
 }
 
 
-@("micdn normalize drops legacy maven/npm/native/www/static/blob base and logFile fields") unittest {
-  auto raw = defaultMicdnConfig();
-  raw["maven"]["base"] = Json("/legacy/maven");
-  raw["npm"]["base"] = Json("/legacy/npm");
-  raw["native"]["base"] = Json("/legacy/native");
-  raw["www"]["base"] = Json("/legacy/www");
-  raw["static"]["base"] = Json("/legacy/static");
-  raw["blob"]["base"] = Json("/legacy/blob");
-  raw["home"] = Json("/legacy/home");
-  raw["logFile"] = Json("console");
-  raw["logLevel"] = Json("debug");
-  raw["blob"]["publicImages"] = Json(false);
+@("micdn node config keeps only listen, settings take the rest") unittest {
+  auto raw = parseJsonString(`{
+    "listen": "0.0.0.0:9000",
+    "home": "/legacy/home",
+    "logFile": "console",
+    "logLevel": "debug",
+    "devRoot": "http://hub.example.com/",
+    "maven": {"base": "/legacy/maven", "remotes": ["https://repo1.maven.org/maven2/"]},
+    "npm": {"base": "/legacy/npm", "remotes": []},
+    "native": {"base": "/legacy/native"},
+    "www": {"base": "/legacy/www"},
+    "static": {"base": "/legacy/static"},
+    "blob": {"base": "/legacy/blob", "publicImages": false},
+    "auth": {"publishKey": "publish", "downloadKey": "download", "maxSize": "64M"},
+    "prune": {"at": "04:00", "npmDevKeep": 2, "mavenSnapshotKeep": 3}
+  }`);
   auto config = normalizeMicdnConfig(raw);
-  assert(jsonGet(jsonGet(config, "maven"), "base").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "npm"), "base").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "native"), "base").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "www"), "base").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "static"), "base").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "blob"), "base").type == Json.Type.undefined);
-  assert(jsonGet(config, "home").type == Json.Type.undefined);
-  assert(jsonGet(config, "logFile").type == Json.Type.undefined);
-  assert(jsonGet(config, "logLevel").type == Json.Type.undefined);
-  assert(jsonGet(jsonGet(config, "blob"), "publicImages").type == Json.Type.undefined);
+  // 节点配置只有 listen；static/www 由绑定决定，Blob 由 Project key 决定，能力开关全在项目级。
+  assert(config.length == 1);
+  assert(config["listen"].get!string == "0.0.0.0:9000");
+  assert(jsonGet(config, "capabilities").type == Json.Type.undefined);
+  assert(jsonGet(config, "devRoot").type == Json.Type.undefined);
+  assert(jsonGet(config, "maven").type == Json.Type.undefined);
+  assert(jsonGet(config, "auth").type == Json.Type.undefined);
+
+  auto settings = normalizeMicdnSettings(raw);
+  assert(settings["capabilities"]["maven"].get!bool);
+  assert(settings["capabilities"]["npm"].get!bool);
+  assert(settings["devRoot"].get!string == "http://hub.example.com");
+  assert(settings["maven"]["remotes"].get!(Json[]).length == 1);
+  assert(settings["auth"]["publishKey"].get!string == "publish");
+  assert(settings["blob"]["maxSize"].get!string == "100M");
+  assert(settings["prune"]["at"].get!string == "04:00");
+  assert(jsonGet(settings["blob"], "base").type == Json.Type.undefined);
 }
 
 @("server.xml aggregates repositories from every micdn config") unittest {
@@ -600,10 +682,6 @@ unittest {
   auto store = newStore(reg);
   auto second = defaultMicdnConfig();
   second["listen"] = Json("0.0.0.0:8888");
-  second["auth"] = Json(["publishKey": Json(""), "downloadKey": Json("second-secret"), "maxSize": Json("64M")]);
-  second["maven"] = Json(["remotes": Json.emptyArray, "snapshotRemote": Json("")]);
-  second["npm"] = Json(["remotes": Json.emptyArray, "devRemote": Json("")]);
-  second["native"] = Json.emptyObject;
   auto id = store.insertColumns(reg.find("micdn-configs"), [
     "project": Json("1002"), "hosts": Json([Json("10.0.0.32")]),
     "endpoint_ids": Json.emptyArray, "config": second, "components": Json.emptyArray,
@@ -613,7 +691,8 @@ unittest {
   assert(findProject(reg, store, "openurp.prod", project));
   auto xml = renderServerXml(store, reg, project);
   assert(xml.canFind(`remote="http://10.0.0.31:8888/maven,http://10.0.0.32:8888/maven"`));
-  assert(xml.canFind(`token="download-secret,second-secret"`));
+  // 下载 key 是项目级的，两个节点共用同一个 key。
+  assert(xml.canFind(`token="download-secret,download-secret"`));
   assert(xml.canFind(`remote="http://10.0.0.31:8888/native,http://10.0.0.32:8888/native"`));
 }
 

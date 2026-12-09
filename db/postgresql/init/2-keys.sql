@@ -10,6 +10,7 @@ alter table bas.cfg_platform_feature_scripts add constraint pk_rmm7vn5sjxej75psv
 alter table bas.cfg_platform_features add constraint pk_801cr12kkx4lqccjq8yo31rxj primary key (id);
 alter table bas.cfg_platforms add constraint pk_giwqec5q65yu05qsao5ijus8e primary key (id);
 alter table bas.cfg_micdn_configs add constraint pk_cfg_micdn_configs primary key (id);
+alter table bas.cfg_micdn_settings add constraint pk_cfg_micdn_settings primary key (project_id);
 alter table bas.cfg_projects add constraint pk_hh10tdbnl5j7ncrvpm5mp4cci primary key (id);
 alter table bas.cfg_servers add constraint pk_n1kin1jg3pxkwhq69v9oodwgn primary key (id);
 alter table bas.cfg_webapps add constraint pk_drfaoltpyejnt1b86ynk6f4a4 primary key (id);

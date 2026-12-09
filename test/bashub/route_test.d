@@ -22,7 +22,7 @@ import bashub.agent.registry : AgentRegistry;
 
 import beangle.jsonapi.router : RouteOptions;
 import beangle.data.resource : Registry;
-import beangle.data.value : jsonText;
+import beangle.data.value : jsonGet, jsonText;
 import beangle.jsonapi.store : Store;
 
 import core.time : MonoTime;
@@ -994,12 +994,15 @@ unittest {
   assert(entry["hosts"].get!(Json[]).length == 1);
   assert(entry["endpointIds"].get!(Json[]).length == 2);
   assert(entry["endpoints"].get!(Json[]).length == 2);
-  assert(entry["config"]["auth"]["publishKeySet"].get!bool);
-  assert(entry["config"]["auth"]["downloadKeySet"].get!bool);
-  assert(entry["config"]["auth"].length == 3);
-  assert(entry["config"]["blob"].length == 1);
-  assert(entry["config"]["blob"]["declared"].type == Json.Type.undefined);
-  assert(entry["config"]["remote"].type == Json.Type.undefined);
+  assert(entry["config"].length == 1);
+  assert(entry["config"]["listen"].get!string == "0.0.0.0:8888");
+  auto settings = doc["settings"];
+  assert(settings["capabilities"]["maven"].get!bool);
+  assert(settings["auth"]["publishKeySet"].get!bool);
+  assert(settings["auth"]["downloadKeySet"].get!bool);
+  assert(settings["auth"].length == 3);
+  assert(settings["blob"].length == 1);
+  assert(settings["devRoot"].get!string == "http://hub.example.com");
   assert(doc["project"]["keyMasked"].get!string == "fe**10");
   assert(entry["bindings"].get!(Json[]).length == 2);
   assert(doc["components"].get!(Json[]).length == 2);
@@ -1020,6 +1023,14 @@ unittest {
       "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
   assert(ex.status == 200, ex.body);
 
+  // 项目设置回存时只带 keySet 标记，密钥应保留。
+  auto settingsBody = Json.emptyObject;
+  settingsBody["config"] = settings;
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/settings", settingsBody.toString);
+  assert(ex.status == 200, ex.body);
+  assert(parseJson(ex.body)["settings"]["auth"]["publishKeySet"].get!bool);
+
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
       ["Authorization": "Bearer fedcba9876543210fedcba9876543210"]);
@@ -1031,11 +1042,11 @@ unittest {
   assert(ex.body.canFind(`<bundle name="bas">`));
   assert(!ex.body.canFind("ignored-mount"));
 
-  auto cleared = entry["config"];
+  auto cleared = settings;
   cleared["auth"] = Json(["maxSize": Json("64M"), "publishKey": Json(""), "downloadKey": Json("")]);
-  body["config"] = cleared;
+  settingsBody["config"] = cleared;
   ex = call(router, HTTPMethod.PATCH,
-      "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
+      "http://localhost/api/bashub/micdn/projects/1002/settings", settingsBody.toString);
   assert(ex.status == 200, ex.body);
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.31",
@@ -1045,6 +1056,28 @@ unittest {
   assert(ex.body.canFind("<auth"));
   assert(ex.body.canFind("download-key=\"openurp.prod."));
   assert(!ex.body.canFind("publish-key="));
+}
+
+@("project micdn reload is scoped to one registered host")
+unittest {
+  auto router = newRouter();
+
+  // 未登记的节点与不存在的 Project 都是 404，不会向别的节点发 reload。
+  auto ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/projects/1002/hosts/10.0.0.99/reload", `{}`);
+  assert(ex.status == 404, ex.body);
+  ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/projects/9999/hosts/10.0.0.31/reload", `{}`);
+  assert(ex.status == 404, ex.body);
+
+  // 已登记节点只回一条结果；没有 agent 会话时 ok=false，但整体仍是 200。
+  ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/projects/1002/hosts/10.0.0.31/reload", `{}`);
+  assert(ex.status == 200, ex.body);
+  auto entries = parseJson(ex.body)["data"].get!(Json[]);
+  assert(entries.length == 1);
+  assert(entries[0]["host"].get!string == "10.0.0.31");
+  assert(!entries[0]["ok"].get!bool);
 }
 
 @("project micdn config rejects endpoints already bound to another config")
@@ -1073,16 +1106,7 @@ unittest {
 unittest {
   auto reg = hubRegistry();
   auto store = createHubStore(reg, testDao(reg));
-  auto second = Json([
-    "listen": Json("0.0.0.0:9999"),
-    "maven": Json(["remotes": Json.emptyArray, "snapshotRemote": Json("")]),
-    "npm": Json(["remotes": Json.emptyArray, "devRemote": Json("")]),
-    "native": Json.emptyObject,
-    "auth": Json(["publishKey": Json(""), "downloadKey": Json("second-download"), "maxSize": Json("64M")]),
-    "static": Json.emptyObject, "www": Json.emptyObject,
-    "blob": Json(["maxSize": Json("100M")]),
-    "prune": Json(["at": Json("03:30"), "npmDevKeep": Json(1), "mavenSnapshotKeep": Json(1)]),
-  ]);
+  auto second = Json(["listen": Json("0.0.0.0:9999")]);
   assert(store.insertColumns(reg.find("micdn-configs"), [
     "project": Json("1002"), "hosts": Json([Json("10.0.0.32")]),
     "endpoint_ids": Json.emptyArray, "config": second, "components": Json.emptyArray,
@@ -1094,7 +1118,8 @@ unittest {
       ["Authorization": "Bearer " ~ key]);
   assert(ex.status == 200, ex.body);
   assert(ex.body.canFind(`<micdn listen="0.0.0.0:9999"`));
-  assert(ex.body.canFind(`download-key="second-download"`));
+  // 下载 key 是项目级的，与选中哪份配置无关。
+  assert(ex.body.canFind(`download-key="download-secret"`));
 
   ex = callWithHeaders(router, HTTPMethod.GET,
       "http://localhost/api/bashub/micdn/openurp.prod/micdn.xml?host=10.0.0.99",

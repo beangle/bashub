@@ -56,6 +56,8 @@ MemoryDao testDao(Registry reg) {
     dao.seed(reg.find("cdn-components"), row);
   foreach (row; micdnConfigRows())
     dao.seed(reg.find("micdn-configs"), row);
+  foreach (row; micdnSettingsRows())
+    dao.seed(reg.find("micdn-settings"), row);
 
   auto farms = reg.find("farms");
   dao.seedMany(farms, "servers", "4001", ["5001", "5002"]);
@@ -332,30 +334,6 @@ private Row[] micdnConfigRows() {
   config["listen"] = Json("0.0.0.0:8888");
   config["logFile"] = Json("console");
 
-  auto maven = Json.emptyObject;
-  maven["remotes"] = Json([Json("https://repo1.maven.org/maven2")]);
-  maven["snapshotRemote"] = Json("");
-  config["maven"] = maven;
-
-  auto npm = Json.emptyObject;
-  npm["remotes"] = Json([Json("https://registry.npmmirror.com")]);
-  npm["devRemote"] = Json("");
-  config["npm"] = npm;
-
-  auto nativeCfg = Json.emptyObject;
-  config["native"] = nativeCfg;
-
-  auto auth = Json.emptyObject;
-  auth["publishKey"] = Json("publish-secret");
-  auth["downloadKey"] = Json("download-secret");
-  auth["maxSize"] = Json("64M");
-  config["auth"] = auth;
-
-  config["static"] = Json.emptyObject;
-  config["www"] = Json.emptyObject;
-  config["blob"] = Json([
-    "base": Json("/var/lib/micdn/blob"), "maxSize": Json("50M"),
-  ]);
   return [row("18001", [
     "project": Json("1002"),
     "hosts": Json([Json("10.0.0.31")]),
@@ -363,6 +341,34 @@ private Row[] micdnConfigRows() {
     "config": config,
     "components": Json([Json("17001"), Json("17002")]),
   ])];
+}
+
+/// 项目级 Micdn 设置：一份 Project 一行。
+private Row[] micdnSettingsRows() {
+  auto config = Json.emptyObject;
+  config["devRoot"] = Json("http://hub.example.com");
+
+  auto maven = Json.emptyObject;
+  maven["remotes"] = Json([Json("https://repo1.maven.org/maven2")]);
+  config["maven"] = maven;
+
+  auto npm = Json.emptyObject;
+  npm["remotes"] = Json([Json("https://registry.npmmirror.com")]);
+  config["npm"] = npm;
+
+  auto auth = Json.emptyObject;
+  auth["publishKey"] = Json("publish-secret");
+  auth["downloadKey"] = Json("download-secret");
+  auth["maxSize"] = Json("64M");
+  config["auth"] = auth;
+
+  config["blob"] = Json(["maxSize": Json("50M")]);
+  config["prune"] = Json(["at": Json("03:30"), "npmDevKeep": Json(1), "mavenSnapshotKeep": Json(1)]);
+  config["capabilities"] = Json(["maven": Json(true), "npm": Json(true), "native": Json(true)]);
+  Row settings;
+  settings["project_id"] = Json("1002");
+  settings["config"] = config;
+  return [settings];
 }
 
 /// 行里的外键用**关系名**当键（对应 SQL 的 `t.org_id as org`）。

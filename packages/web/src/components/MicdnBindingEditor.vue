@@ -1,7 +1,7 @@
 <template>
   <section class="binding-editor">
     <header class="binding-editor__head">
-      <div>
+      <div class="binding-editor__intro">
         <h3>{{ title }}</h3>
         <p>{{ description }}</p>
       </div>
@@ -22,7 +22,7 @@
     </header>
 
     <div v-if="rows.length === 0" class="binding-editor__empty">
-      尚未绑定{{ kindLabel }}。可先在「组件目录」创建组件，再从上方选择。
+      尚未绑定。先到「组件目录」创建{{ kindLabel }}。
     </div>
     <table v-else class="binding-table">
       <thead>
@@ -99,13 +99,13 @@ const kindLabel = computed(() => {
   }
 })
 
-const title = computed(() => `${kindLabel.value}绑定`)
+const title = computed(() => (props.kind === 'www_doc' ? 'WWW 文档' : 'Static 组件'))
 const description = computed(() => {
   switch (props.kind) {
     case 'static_bundle':
-      return '本地目录固定为 ~/asset，对应 /static/{mountName}/；挂载名在组件目录维护，bundle 按挂载名字母排序。'
+      return '挂载到 /static/{mountName}/，按挂载名排序。'
     case 'www_doc':
-      return '本地目录固定为 ~/www，对应 /www/{mountName}/；文档路径在组件目录维护，绑定按挂载名排序。'
+      return '挂载到 /www/{mountName}/，按挂载名排序。'
     default:
       return ''
   }
@@ -166,15 +166,17 @@ function specSummary(spec: MicdnBinding['spec']): string {
 
 .binding-editor__head {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px 16px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--td-component-stroke);
 }
 
-.binding-editor__head > div {
+.binding-editor__intro {
   display: flex;
+  flex: 1 1 320px;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 3px 8px;
@@ -196,12 +198,19 @@ function specSummary(spec: MicdnBinding['spec']): string {
 .binding-editor__add {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
-  min-width: 360px;
 }
 
 .binding-editor__add :deep(.t-select) {
-  flex: 1;
+  flex: none;
+  width: 260px;
+}
+
+.binding-editor__add :deep(.t-button) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .binding-editor__empty {

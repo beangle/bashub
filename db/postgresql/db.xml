@@ -202,7 +202,7 @@
             <column name="project_id" type="bigint" nullable="false" comment="Project ID"/>
             <column name="hosts" type="jsonb" nullable="false" defaultValue="[]" comment="Micdn 节点局域网 IP 数组"/>
             <column name="endpoint_ids" type="jsonb" nullable="false" defaultValue="[]" comment="绑定到本配置的 endpoint ID 数组"/>
-            <column name="config" type="jsonb" nullable="false" comment="Micdn 能力配置(JSON)，不含节点地址"/>
+            <column name="config" type="jsonb" nullable="false" comment="Micdn 节点配置(JSON)：listen"/>
             <column name="components" type="jsonb" nullable="false" defaultValue="[]" comment="Micdn 组件 ID 数组，按挂载名排序：[&quot;18&quot;,&quot;19&quot;]"/>
           </columns>
           <constraints>
@@ -212,6 +212,16 @@
           <indexes>
             <index name="idx_cfg_micdn_configs_project" columns="project_id"/>
           </indexes>
+        </table>
+        <table name="cfg_micdn_settings" comment="Project 的 Micdn 项目级共享设置">
+          <columns>
+            <column name="project_id" type="bigint" nullable="false" comment="Project ID"/>
+            <column name="config" type="jsonb" nullable="false" comment="仓库能力开关、仓库上游与鉴权、Blob 与清理设置(JSON)"/>
+          </columns>
+          <constraints>
+            <primary-key name="pk_cfg_micdn_settings" columns="project_id"/>
+            <foreign-key name="fk_cfg_micdn_settings_project" column="project_id" referenced-table="bas.cfg_projects" referenced-column="id"/>
+          </constraints>
         </table>
         <table name="cfg_endpoints" comment="Project 的代理 endpoint">
           <columns>
