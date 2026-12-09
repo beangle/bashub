@@ -1,20 +1,5 @@
 <template>
   <section class="page-panel agent-page">
-    <div class="page-head">
-      <div>
-        <h2 class="page-title">在线节点</h2>
-      </div>
-      <div v-if="projectOptions.length > 1" class="page-actions">
-        <t-select
-          v-model="selectedProject"
-          class="project-select"
-          :options="projectOptions"
-          filterable
-          placeholder="选择 Project"
-        />
-      </div>
-    </div>
-
     <t-alert v-if="error" theme="error" :message="error" class="agent-alert" />
 
     <section v-if="topology.length" class="topology-compact">
@@ -45,7 +30,33 @@
                   :alt="groupOrgTitle(group)"
                   @error="markLogoFailed(group.project)"
                 />
-                <h3>{{ groupHeading(group) }}</h3>
+                <div ref="projectPickerEl" class="project-picker">
+                  <button
+                    type="button"
+                    class="project-picker__trigger"
+                    :aria-expanded="projectPickerOpen"
+                    aria-haspopup="listbox"
+                    @click="projectPickerOpen = !projectPickerOpen"
+                  >
+                    <span class="project-picker__label">{{ groupHeading(group) }}</span>
+                    <ChevronDownIcon class="project-picker__chevron" :class="{ 'is-open': projectPickerOpen }" />
+                  </button>
+                  <div v-if="projectPickerOpen" class="project-picker__menu" role="listbox" aria-label="选择监控项目">
+                    <button
+                      v-for="option in projectOptions"
+                      :key="option.value"
+                      type="button"
+                      class="project-picker__option"
+                      :class="{ 'is-selected': option.value === selectedProject }"
+                      role="option"
+                      :aria-selected="option.value === selectedProject"
+                      @click="chooseProject(option.value)"
+                    >
+                      <span>{{ option.label }}</span>
+                      <CheckIcon v-if="option.value === selectedProject" class="project-picker__check" />
+                    </button>
+                  </div>
+                </div>
                 <t-tag theme="success" variant="light">{{ group.agents.length }} 个 agent</t-tag>
                 <span v-if="groupQualifiedName(group)" class="agent-project">{{ groupQualifiedName(group) }}</span>
               </div>
@@ -102,7 +113,7 @@
               variant="outline"
               :loading="micdnReloading"
               :disabled="!micdnHosts.length || !micdnAllOnline"
-              @click="reloadMicdnFromMonitor"
+              @click="confirmReloadMicdn"
             >
               Reload
             </t-button>
@@ -386,7 +397,7 @@
 
 <script setup lang="ts">
 import { JsonApiRequestError } from '@beangle/ems-app'
-import { CopyIcon, DownloadIcon, ErrorCircleFilledIcon } from 'tdesign-icons-vue-next'
+import { CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon, ErrorCircleFilledIcon } from 'tdesign-icons-vue-next'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import ProxyHealthDialog from '@/components/ProxyHealthDialog.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -397,6 +408,7 @@ import { attributeText, listResource } from '@/api/resource'
 import {
   followAgentLog,
   listAgents,
+  listAgentSummaries,
   readAgentOwnLog,
   readAgentLog,
   requestAgentReport,
@@ -409,6 +421,7 @@ import {
   type AgentOrganization,
   type AgentServiceAction,
   type AgentStatus,
+  type AgentSummary,
 } from '@/api/agents'
 
 /** 同一个 project 下的多台 agent（每台一张连接卡片，实例表合并）。 */
@@ -544,8 +557,39 @@ function projectLabel(group: AgentGroup): string {
   return `${groupHeading(group)}  ${groupQualifiedName(group)}`
 }
 
+/**
+ * 项目切换项来自轻量 summary，而不是从当前项目的 status 里反推；这样只加载一个项目的
+ * status 时，右上角仍能切换其他在线项目。
+ */
+const projectChoices = ref<Array<{ value: string; label: string }>>([])
+
+function summaryLabel(summary: AgentSummary): string {
+  const org = summary.org?.title || summary.org?.shortTitle || summary.project
+  const title = summary.projectTitle?.trim() || summary.project
+  const heading = org === title ? title : `${org} · ${title}`
+  return `${heading}  ${summary.qualifiedName || summary.project}`
+}
+
+async function loadProjectChoices() {
+  try {
+    const summaries = await listAgentSummaries()
+    const seen = new Set<string>()
+    projectChoices.value = summaries
+      .filter((summary) => {
+        if (!summary.project || seen.has(summary.project)) return false
+        seen.add(summary.project)
+        return true
+      })
+      .map((summary) => ({ value: summary.project, label: summaryLabel(summary) }))
+  } catch {
+    // summary 失败时保留当前项目，页面仍可展示已加载的数据。
+  }
+}
+
 const projectOptions = computed(() =>
-  groups.value.map((group) => ({ value: group.project, label: projectLabel(group) })),
+  projectChoices.value.length
+    ? projectChoices.value
+    : groups.value.map((group) => ({ value: group.project, label: projectLabel(group) })),
 )
 
 /** 当前选中的 project；选中的已经离线时退回第一个。 */
@@ -554,6 +598,25 @@ const activeGroup = computed<AgentGroup | undefined>(() => {
   if (!list.length) return undefined
   return list.find((group) => group.project === selectedProject.value) ?? list[0]
 })
+
+const projectPickerOpen = ref(false)
+const projectPickerEl = ref<HTMLElement>()
+
+function chooseProject(value: string) {
+  selectedProject.value = value
+  projectPickerOpen.value = false
+}
+
+function onDocumentClick(event: MouseEvent) {
+  if (!projectPickerOpen.value) return
+  const target = event.target
+  if (target instanceof Node && projectPickerEl.value?.contains(target)) return
+  projectPickerOpen.value = false
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') projectPickerOpen.value = false
+}
 
 /** 当前 project 的本地组网拓扑：按 group 汇总 master/follower 和 LinkMutex。 */
 const topology = computed(() => {
@@ -595,6 +658,7 @@ watch(
 )
 
 watch(selectedProject, (value, previous) => {
+  projectPickerOpen.value = false
   try {
     window.localStorage.setItem(MONITOR_PROJECT_KEY, value)
   } catch {
@@ -783,6 +847,18 @@ function showOperationError(title: string, detail: string) {
   serviceErrorLogTail.value = []
   serviceErrorTruncated.value = false
   serviceErrorVisible.value = true
+}
+
+function confirmReloadMicdn() {
+  if (!configProjectId.value || !micdnAllOnline.value) return
+  const dialog = DialogPlugin.confirm({
+    header: 'Reload Micdn',
+    body: `将向 ${micdnHosts.value.join(', ')} 重新下发 micdn.xml 并重启 Micdn，确定继续？`,
+    onConfirm: () => {
+      dialog.destroy()
+      void reloadMicdnFromMonitor()
+    },
+  })
 }
 
 async function reloadMicdnFromMonitor() {
@@ -1481,6 +1557,9 @@ function serviceFailure(reason: unknown): ServiceFailure | null {
 }
 
 onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onDocumentKeydown)
+  void loadProjectChoices()
   void load()
   timer = setInterval(() => {
     secondsLeft.value -= 1
@@ -1491,6 +1570,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onDocumentKeydown)
   if (timer) clearInterval(timer)
   stopFollowing()
 })
@@ -1545,11 +1626,6 @@ onBeforeUnmount(() => {
 }
 
 .agent-card-head h3,
-.agent-name h3 {
-  margin: 0;
-  font-size: 17px;
-}
-
 /* 机构 Logo：固定方形，长宽比不一致时留白而不是拉伸。 */
 .agent-org-logo {
   flex: 0 0 auto;
@@ -1559,10 +1635,94 @@ onBeforeUnmount(() => {
   object-fit: contain;
 }
 
-/* 右上角的 project 切换；窄屏下占满整行。 */
-.project-select {
-  width: 420px;
+/* 项目标题处的 project 切换：原生 div/button 下拉，不用 t-select。 */
+.project-picker {
+  position: relative;
+  min-width: 0;
   max-width: 100%;
+}
+
+.project-picker__trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 4px 8px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-picker__trigger:hover {
+  border-color: var(--td-brand-color);
+}
+
+.project-picker__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-picker__chevron {
+  flex: none;
+  font-size: 16px;
+  transition: transform 0.15s ease;
+}
+
+.project-picker__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.project-picker__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: min(360px, calc(100vw - 48px));
+  max-width: min(560px, calc(100vw - 48px));
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+  background: var(--td-bg-color-container);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.project-picker__option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-picker__option:hover {
+  background: var(--td-bg-color-container-hover);
+}
+
+.project-picker__option.is-selected {
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+}
+
+.project-picker__check {
+  flex: none;
+  font-size: 15px;
 }
 
 .topology-compact {
