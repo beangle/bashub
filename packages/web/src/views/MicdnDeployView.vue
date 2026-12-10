@@ -12,8 +12,6 @@
         <t-button variant="outline" @click="openConfig">项目设置</t-button>
         <t-button variant="outline" @click="router.push('/micdn/components')">组件目录</t-button>
         <t-button variant="outline" :loading="creating" :disabled="!doc" @click="addConfig">新增部署</t-button>
-        <t-button variant="outline" :disabled="!activeEntry" @click="copyXml">复制 XML</t-button>
-        <t-button variant="outline" tag="a" :href="downloadUrl" :disabled="!activeEntry">下载 XML</t-button>
         <t-button theme="primary" :loading="saving" :disabled="!draft" @click="save">保存部署</t-button>
       </div>
     </div>
@@ -124,11 +122,7 @@
                 <header class="preview-card__head">
                   <div>
                     <h3>micdn.xml 预览</h3>
-                    <p>密钥已脱敏；下载得到真实配置。</p>
-                  </div>
-                  <div class="preview-card__actions">
-                    <t-button variant="outline" @click="copyXml">复制</t-button>
-                    <t-button variant="outline" tag="a" :href="downloadUrl">下载</t-button>
+                    <p>密钥已脱敏；下载在「概览」里。</p>
                   </div>
                 </header>
                 <pre class="preview-code">{{ activeEntry.xml }}</pre>
@@ -157,7 +151,6 @@ import {
   createMicdnConfig,
   deleteMicdnConfig,
   getMicdnProject,
-  micdnXmlUrl,
   reloadMicdnConfig,
   saveMicdnConfig,
   type CdnComponent,
@@ -214,9 +207,6 @@ function initialTab(): string {
 
 const projectTitle = computed(() => doc.value?.project.qualifiedName || doc.value?.project.name || 'Micdn 配置')
 const activeEntry = computed(() => doc.value?.configs.find((entry) => entry.id === activeConfigId.value))
-const downloadUrl = computed(() =>
-  activeEntry.value ? micdnXmlUrl(projectId, activeEntry.value.id) : '#',
-)
 const endpointOptions = computed(() => endpointRows.value.map((endpoint) => ({
   ...endpoint,
   disabled: (doc.value?.configs ?? []).some(
@@ -423,16 +413,6 @@ async function reloadConfig() {
     MessagePlugin.error(error instanceof Error ? error.message : 'Micdn reload 失败')
   } finally {
     reloading.value = false
-  }
-}
-
-async function copyXml() {
-  if (!activeEntry.value) return
-  try {
-    await navigator.clipboard.writeText(activeEntry.value.xml)
-    MessagePlugin.success('已复制脱敏后的 micdn.xml')
-  } catch (error) {
-    MessagePlugin.error(error instanceof Error ? error.message : '复制失败，请检查浏览器剪贴板权限')
   }
 }
 
@@ -706,11 +686,6 @@ onBeforeUnmount(() => {
 
 .danger-text {
   color: var(--td-error-color) !important;
-}
-
-.preview-card__actions {
-  display: flex;
-  gap: 8px;
 }
 
 .preview-code {

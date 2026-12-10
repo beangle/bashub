@@ -120,6 +120,44 @@
                 </div>
               </div>
             </article>
+
+            <article class="detail-card">
+              <header class="detail-card__head">
+                <div>
+                  <h4>micdn.xml</h4>
+                  <p>每份 Micdn 部署一份；下载得到含密钥的真实配置。</p>
+                </div>
+              </header>
+              <p v-if="warnings.micdn" class="load-error">{{ warnings.micdn }}</p>
+              <table v-else-if="micdnConfigs.length > 0" class="detail-table">
+                <thead>
+                  <tr>
+                    <th>节点 IP</th>
+                    <th>Endpoint</th>
+                    <th>监听</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="entry in micdnConfigs" :key="entry.id">
+                    <td><code>{{ entry.hosts || '—' }}</code></td>
+                    <td>{{ entry.endpoints || '—' }}</td>
+                    <td><code>{{ entry.listen || '—' }}</code></td>
+                    <td>
+                      <div class="xml-actions">
+                        <t-button size="small" variant="text" :disabled="!entry.xml" @click="copyText(entry.xml, 'micdn.xml')">
+                          复制
+                        </t-button>
+                        <t-button size="small" variant="text" tag="a" :href="entry.downloadUrl">
+                          下载
+                        </t-button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-else class="empty-text">尚未配置 Micdn 部署。</p>
+            </article>
           </div>
 
           <div v-else-if="activeSection === 'proxy'" class="detail-stack">
@@ -410,8 +448,8 @@
                 <div class="fact-grid">
                   <div class="fact"><span>配置数量</span><strong>{{ micdn.configs.length }}</strong></div>
                   <div class="fact"><span>Micdn 节点</span><strong>{{ micdnNodes.length }}</strong></div>
-                  <div class="fact"><span>Static 绑定</span><strong>{{ staticBindings.length }}</strong></div>
-                  <div class="fact"><span>WWW 绑定</span><strong>{{ wwwBindings.length }}</strong></div>
+                  <div class="fact"><span>Static 绑定</span><strong>{{ mountedCount('static_bundle') }}</strong></div>
+                  <div class="fact"><span>WWW 绑定</span><strong>{{ mountedCount('www_doc') }}</strong></div>
                   <div class="fact"><span>Home / 日志</span><strong>~ · /var/log/micdn/micdn.log</strong></div>
                 </div>
                 <table v-if="micdnNodes.length > 0" class="detail-table">
@@ -462,31 +500,22 @@
               <header class="detail-card__head">
                 <div>
                   <h4>静态资源挂载</h4>
-                  <p>挂载名取自组件目录，按挂载名排序。</p>
+                  <p>按节点列出该节点下发的 static/www 挂载路径。</p>
                 </div>
               </header>
-              <div class="mount-columns">
-                <section class="mount-group">
-                  <h5>Static <span>{{ staticBindings.length }}</span></h5>
-                  <div v-if="staticBindings.length > 0" class="mount-list">
-                    <div v-for="binding in staticBindings" :key="binding.componentId" class="mount-item">
-                      <code>/static/{{ binding.mountName }}/</code>
-                      <span>{{ binding.name }}</span>
+              <div v-if="nodeMounts.length > 0" class="chip-row">
+                <section v-for="node in nodeMounts" :key="node.host" class="mount-chip">
+                  <h5><code>{{ node.host }}</code></h5>
+                  <div v-if="node.mounts.length > 0" class="mount-list">
+                    <div v-for="mount in node.mounts" :key="mount.componentId" class="mount-item">
+                      <code :title="mount.path">{{ mount.path }}</code>
+                      <span :title="mount.name">{{ mount.name }}</span>
                     </div>
                   </div>
-                  <p v-else class="empty-text">没有 static 绑定。</p>
-                </section>
-                <section class="mount-group">
-                  <h5>WWW <span>{{ wwwBindings.length }}</span></h5>
-                  <div v-if="wwwBindings.length > 0" class="mount-list">
-                    <div v-for="binding in wwwBindings" :key="binding.componentId" class="mount-item">
-                      <code>/{{ binding.mountName }}/</code>
-                      <span>{{ binding.name }}</span>
-                    </div>
-                  </div>
-                  <p v-else class="empty-text">没有 www 绑定。</p>
+                  <p v-else class="empty-text">没有 static/www 绑定。</p>
                 </section>
               </div>
+              <p v-else class="empty-text">尚未登记 Micdn 节点。</p>
             </article>
 
             <article v-if="micdn" class="detail-card">
@@ -496,15 +525,19 @@
                   <p>Maven/NPM/Native 为项目级开关；Static/WWW 有绑定即可用；Blob 取决于 Project key。</p>
                 </div>
               </header>
-              <div class="fact-grid">
-                <div class="fact"><span>Maven</span><strong>{{ micdnCapabilityText('maven') }}</strong></div>
-                <div class="fact"><span>NPM</span><strong>{{ micdnCapabilityText('npm') }}</strong></div>
-                <div class="fact"><span>Native</span><strong>{{ micdnCapabilityText('native') }}</strong></div>
-                <div class="fact"><span>Static</span><strong>{{ micdnCapabilityText('static') }}</strong></div>
-                <div class="fact"><span>WWW</span><strong>{{ micdnCapabilityText('www') }}</strong></div>
-                <div class="fact"><span>Blob</span><strong>{{ micdnCapabilityText('blob') }}</strong></div>
-                <div class="fact"><span>Bucket</span><strong>{{ micdn.project.qualifiedName || '—' }}</strong></div>
-                <div class="fact"><span>Bucket Key</span><strong>{{ micdn.project.keySet ? micdn.project.keyMasked : '未设置' }}</strong></div>
+              <div class="chip-row">
+                <div v-for="capability in capabilityChips" :key="capability.label" class="chip">
+                  <span>{{ capability.label }}</span>
+                  <strong :class="{ 'chip-value--off': !capability.enabled }">{{ capability.value }}</strong>
+                </div>
+                <div class="chip">
+                  <span>Bucket</span>
+                  <strong :title="micdn.project.qualifiedName">{{ micdn.project.qualifiedName || '—' }}</strong>
+                </div>
+                <div class="chip">
+                  <span>Bucket Key</span>
+                  <strong>{{ micdn.project.keySet ? micdn.project.keyMasked : '未设置' }}</strong>
+                </div>
               </div>
             </article>
           </div>
@@ -565,6 +598,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listAgents, type AgentInstance, type AgentStatus } from '@/api/agents'
 import {
   getMicdnProject,
+  micdnXmlUrl,
   reloadMicdnHost,
   type MicdnBinding,
   type MicdnCapability,
@@ -771,6 +805,13 @@ const micdnCapabilities = computed<Record<MicdnCapability, boolean>>(() => {
 function micdnCapabilityText(name: MicdnCapability): string {
   return micdnCapabilities.value[name] ? '已启用' : '未启用'
 }
+const capabilityChips = computed(() =>
+  (['maven', 'npm', 'native', 'static', 'www', 'blob'] as MicdnCapability[]).map((name) => ({
+    label: name === 'www' ? 'WWW' : name === 'npm' ? 'NPM' : name[0].toUpperCase() + name.slice(1),
+    enabled: micdnCapabilities.value[name],
+    value: micdnCapabilityText(name),
+  })),
+)
 
 const instanceRows = computed<InstanceRow[]>(() =>
   onlineAgents.value
@@ -866,8 +907,42 @@ function webappEnabled(webapp: ResourceRow): boolean {
   const value = webapp.attributes.enabled
   return value === undefined || value === true || value === 'true'
 }
-const staticBindings = computed(() => bindingsOf('static_bundle'))
-const wwwBindings = computed(() => bindingsOf('www_doc'))
+/** 项目内去重后的绑定组件数：同一组件挂到多份配置只算一次。 */
+function mountedCount(kind: MicdnBinding['kind']): number {
+  const ids = new Set<string>()
+  for (const entry of micdn.value?.configs ?? [])
+    for (const binding of entry.bindings)
+      if (binding.kind === kind) ids.add(binding.componentId)
+  return ids.size
+}
+
+const nodeMounts = computed(() =>
+  (micdn.value?.configs ?? [])
+    .flatMap((entry) =>
+      entry.hosts.map((host) => ({
+        host: host.trim(),
+        mounts: entry.bindings
+          .map((binding) => ({
+            componentId: binding.componentId,
+            name: binding.name,
+            path: binding.kind === 'static_bundle' ? `/static/${binding.mountName}/` : `/${binding.mountName}/`,
+          }))
+          .sort((left, right) => left.path.localeCompare(right.path)),
+      })),
+    )
+    .sort((left, right) => left.host.localeCompare(right.host, 'zh-CN', { numeric: true })),
+)
+/** 概览里的 micdn.xml 行：一份部署一行，下载走带鉴权的完整 URL。 */
+const micdnConfigs = computed(() =>
+  (micdn.value?.configs ?? []).map((entry) => ({
+    id: entry.id,
+    hosts: entry.hosts.join(', '),
+    endpoints: entry.endpoints.map((endpoint) => endpoint.name).join(', '),
+    listen: entry.config.listen,
+    xml: entry.xml,
+    downloadUrl: micdnXmlUrl(projectId, entry.id),
+  })),
+)
 const micdnNodes = computed(() =>
   (micdn.value?.configs ?? [])
     .flatMap((entry) =>
@@ -977,17 +1052,6 @@ function heapText(server: ResourceRow): string {
 function webappTitle(webapp: ResourceRow): string {
   const artifact = related(webapp, 'artifact', 'artifacts')
   return attrOf(artifact, 'title') || attrOf(artifact, 'artifactId') || '—'
-}
-
-function bindingsOf(kind: 'static_bundle' | 'www_doc'): MicdnBinding[] {
-  const byComponent = new Map<string, MicdnBinding>()
-  for (const entry of micdn.value?.configs ?? []) {
-    for (const binding of entry.bindings) {
-      if (binding.kind === kind && !byComponent.has(binding.componentId))
-        byComponent.set(binding.componentId, binding)
-    }
-  }
-  return [...byComponent.values()].sort((a, b) => a.mountName.localeCompare(b.mountName))
 }
 
 function instancesOf(agent: AgentStatus): AgentInstance[] {
@@ -1556,6 +1620,13 @@ onMounted(load)
   text-align: right;
 }
 
+.xml-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
 .detail-table__index {
   width: 36px;
   color: var(--td-text-color-placeholder);
@@ -1689,31 +1760,69 @@ onMounted(load)
   color: var(--td-error-color);
 }
 
-.mount-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px 14px;
 }
 
-.mount-group {
+.chip,
+.mount-chip {
   min-width: 0;
-  padding: 14px;
+  padding: 8px 11px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+  background: var(--td-bg-color-container-hover);
 }
 
-.mount-group + .mount-group {
-  border-left: 1px solid var(--td-component-stroke);
+.chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 7px;
 }
 
-.mount-group h5 {
-  margin: 0 0 10px;
+.chip span {
+  flex: none;
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+}
+
+.chip strong {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip strong.chip-value--off {
+  color: var(--td-text-color-placeholder);
+  font-weight: 400;
+}
+
+.mount-chip {
+  display: flex;
+  flex: 0 1 260px;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mount-chip h5 {
+  margin: 0 0 4px;
   color: var(--td-text-color-secondary);
   font-size: 12px;
   font-weight: 600;
 }
 
-.mount-group h5 span {
-  margin-left: 4px;
-  color: var(--td-text-color-placeholder);
-  font-weight: 400;
+.mount-chip h5 code {
+  color: var(--td-text-color-primary);
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
 }
 
 .mount-list {
@@ -1731,11 +1840,13 @@ onMounted(load)
   align-items: baseline;
   min-width: 0;
   gap: 10px;
-  padding: 5px 8px 5px 0;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border-radius: 4px;
 }
 
 .mount-item:hover {
-  background: var(--td-bg-color-container-hover);
+  background: var(--td-bg-color-container);
 }
 
 .mount-item code {
@@ -1761,8 +1872,8 @@ onMounted(load)
   white-space: nowrap;
 }
 
-.mount-group .empty-text {
-  padding: 4px 0;
+.mount-chip .empty-text {
+  padding: 2px 0;
 }
 
 @media (max-width: 900px) {
@@ -1788,14 +1899,12 @@ onMounted(load)
 }
 
 @media (max-width: 620px) {
-  .fact-grid,
-  .mount-columns {
+  .fact-grid {
     grid-template-columns: 1fr;
   }
 
-  .mount-group + .mount-group {
-    border-top: 1px solid var(--td-component-stroke);
-    border-left: 0;
+  .mount-chip {
+    flex: 1 1 100%;
   }
 }
 
