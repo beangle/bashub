@@ -78,18 +78,17 @@ unittest {
       "/session/SID-1/access?time=" ~ accessAt.to!string]);
 }
 
-@("访问已过期的会话：清缓存并打 /session/{id}/expire")
+@("访问已过期的会话：只清本地缓存，不请求 CAS")
 unittest {
   auto cas = new FakeCas();
   auto loginAt = nowSeconds();
   cas.on("/session/SID-1" ~ jsonSuffix, 200, cast(ubyte[]) jsonSession("SID-1", loginAt));
-  cas.on("/session/SID-1/expire", 200, cast(ubyte[]) "Expire SID-1 successfully.");
   auto repo = repoOf(cas);
   scope (exit) cas.stop();
 
   assert(repo.get("SID-1") !is null);
   assert(repo.access("SID-1", loginAt + 1801) is null); // tti = 1800
-  assert(cas.requests[$ - 1] == "/session/SID-1/expire");
+  assert(cas.requests == ["/session/SID-1" ~ jsonSuffix]);
 }
 
 @("心跳发现后端已无此会话：只清本地缓存，不再打 expire")
@@ -127,14 +126,13 @@ unittest {
       "/session/SID-2" ~ jsonSuffix]);
 }
 
-@("四个 URL 的契约：会话固定 JSON，其余路径逐字对齐")
+@("三个 URL 的契约：会话固定 JSON，其余路径逐字对齐")
 unittest {
   auto cfg = CasConfig.of("https://sas.openurp.net/cas/");
   assert(cfg.casServer == "https://sas.openurp.net/cas");
   assert(cfg.getUrl == "https://sas.openurp.net/cas/session/{id}" ~ jsonSuffix);
   assert(cfg.accessUrl == "https://sas.openurp.net/cas/session/{id}/access?time={time}");
   assert(cfg.findUrl == "https://sas.openurp.net/cas/session/{principal}/ids");
-  assert(cfg.expireUrl == "https://sas.openurp.net/cas/session/{id}/expire");
   assert(casSessionMediaType == "application/json");
 }
 

@@ -169,6 +169,6 @@ interface SessionRepo {
   /// 只清本地缓存，不动后端（scala `evict`；bashub 的退出登录就只做这一步）。
   void evict(string sessionId);
 
-  /// 作废会话：清本地缓存 + 通知后端。
+  /// 作废会话：只清本地缓存；会话在 CAS 侧按 tti 自行过期。
   void expire(string sessionId);
 }

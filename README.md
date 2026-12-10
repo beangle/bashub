@@ -113,7 +113,7 @@ src/beangle/security/       框架·会话面（与协议无关）
   session.d     Project/DefaultAccount/Agent/Session + SessionRepo 契约（时间用 epoch 秒）
   sessionjson.d 会话 JSON 解码：CAS 会话的唯一报文格式
   sessioncache.d CacheSessionRepo：内存缓存 + 回源 + 访问心跳
-  cas.d         CasConfig/CasSessionRepo：会话查询、续期、过期与登出的 URL 与语义
+  cas.d         CasConfig/CasSessionRepo：会话查询、续期与登出的 URL 与语义
 
 src/bashub/                 业务：BAS 控制台这一份
   app.d         进程入口：按 EMS profile 建配置 → 建 Registry/Dao/Store → 起 HTTP
@@ -203,8 +203,8 @@ src/bashub/                 业务：BAS 控制台这一份
 - **CAS 会话集成**（`sessions` 端点）：配了 `<ems cas="...">`（或由 ems 常量推出 cas）就按
   `Ems.sid.name`（缺省 `EMS_SID`）cookie 读会话——
   未命中回源 `GET {cas}/session/{id}?format=application/json`（JSON 解码）、
-  `access` 续期并攒心跳、过 tti 就
-  `GET {cas}/session/{id}/expire` 作废、`sessions/logout` 只 `evict`（CAS 那边的会话让它自己过期）。
+  `access` 续期并攒心跳；过 tti 只清本地缓存，会话由 CAS 那边按 tti 自行过期。
+  `sessions/logout` 也只 `evict`。
   心跳每 3 分钟（`flushIntervalSeconds`）打一次
   `/session/{id}/access?time=`，只报「这次真推进了 lastAccessAt」的会话。
 - **登录与资源授权**（M4）：有 `EMS_SID` cookie、SPA 的 `Authorization: Bearer <sid>` 或
@@ -491,7 +491,7 @@ ems 根目录固定为 `/var/lib/bas/.ems`，实际 project 是 `/var/lib/bas/.e
   因此恒为 false；普通授权按 `authorities` / `permissions` 判定。EMS 账号的 `authorities`
   是角色 ID（如 `"42"`），所以 `/monitor/agents` 这类控制资源要在 EMS 角色授权里配置，
   不能写成 `ROLE_ADMIN` 硬编码。
-- `access` 的返回值有两个特殊值：`-1` 表示已过期（此时清缓存并打 `expire` 让 CAS 也删），
+- `access` 的返回值有两个特殊值：`-1` 表示已过期（此时只清本地缓存，不通知 CAS），
   `0` 表示时钟回拨（按 0 计、**不**更新 lastAccessAt）；只有 `> accessDelaySeconds`（20~60 秒
   随机）才记一次心跳。
 - 会话客户端是**阻塞**的（curl 子进程）：现在跑在事件循环线程上，所以 CAS 慢会拖住整个进程；

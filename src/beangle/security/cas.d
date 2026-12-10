@@ -8,13 +8,13 @@
 
 module beangle.security.cas;
 /// ems/ids 侧 CAS 会话服务（`org.beangle.ids.cas.web.ws.SessionAction`）的客户端，
-/// 也就是 scala `org.beangle.ems.app.cas.CasHttpSessionRepo` 的 D 版：四个 URL 模板与它一致，
+/// 也就是 scala `org.beangle.ems.app.cas.CasHttpSessionRepo` 的 D 版：三个 URL 模板与它一致，
 /// 所以现网 CAS 不用改一行就能被这里读会话。
 ///
 /// 报文格式固定为 JSON（`?format=application/json`）。现网 CAS 已确认能返回完整的会话对象，
 /// 因此这里只保留一种文本解码路径，不再维护第二套二进制协议。
 ///
-/// 对接的是**会话数据**（读会话 / 心跳续期 / 作废 / 按账号找会话），不是 CAS 登录流程：
+/// 对接的是**会话数据**（读会话 / 心跳续期 / 按账号找会话），不是 CAS 登录流程：
 /// 票据校验、302 跳转、单点登出都在网关侧（见 README）。
 
 import beangle.commons.net.curl : HttpGetResult, curlGet;
@@ -31,7 +31,7 @@ import vibe.core.log : logWarn;
 /// CAS 会话报文的 media type。
 enum string casSessionMediaType = "application/json";
 
-/** CAS 会话服务的地址与四个端点模板（scala `CasConfig` 加上 `HttpSessionRepo` 的四个地址）。 */
+/** CAS 会话服务的地址与三个端点模板（scala `CasConfig` 加上 `HttpSessionRepo` 的三个地址）。 */
 struct CasConfig {
   /// 服务根地址（末尾的斜杠已经去掉）
   string casServer;
@@ -45,8 +45,6 @@ struct CasConfig {
   string accessUrl;
   /// `/session/{principal}/ids`
   string findUrl;
-  /// `/session/{id}/expire`
-  string expireUrl;
 
   /// `{cas}/login`（不带 service 参数；跳转 URL 由 web 层拼）
   string loginUrl() const {
@@ -63,7 +61,7 @@ struct CasConfig {
     return casServer ~ validateUri;
   }
 
-  /// 按 scala 的模板拼四个 URL；会话报文固定使用 JSON。
+  /// 按 scala 的模板拼三个 URL；会话报文固定使用 JSON。
   static CasConfig of(string server) {
     auto base = stripRight(server, "/");
     CasConfig cfg;
@@ -71,7 +69,6 @@ struct CasConfig {
     cfg.getUrl = base ~ "/session/{id}?format=" ~ casSessionMediaType;
     cfg.accessUrl = base ~ "/session/{id}/access?time={time}";
     cfg.findUrl = base ~ "/session/{principal}/ids";
-    cfg.expireUrl = base ~ "/session/{id}/expire";
     return cfg;
   }
 }
@@ -143,11 +140,5 @@ class CasSessionRepo : CacheSessionRepo {
     auto url = replace(cfg.accessUrl, "{id}", session.id);
     url = replace(url, "{time}", session.lastAccessAt.to!string);
     return httpGet(url).isOk();
-  }
-
-  /// 作废（scala `HttpSessionRepo.expire`）：先清本地缓存，再让 CAS 侧删掉。
-  override void expire(string sessionId) {
-    evict(sessionId);
-    httpGet(replace(cfg.expireUrl, "{id}", sessionId));
   }
 }

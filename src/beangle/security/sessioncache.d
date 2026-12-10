@@ -73,7 +73,7 @@ class CacheSessionRepo : SessionRepo {
       return s;
     }
     if (elapse == -1) {
-      // 本地已判定过期：清缓存，并请后端把它也删掉
+      // 本地已判定过期：只清本地缓存，CAS 侧按 tti 自行过期
       evict(s.id);
       expire(s.id);
       return null;
@@ -88,7 +88,7 @@ class CacheSessionRepo : SessionRepo {
     }
   }
 
-  /// 作废会话：基类只能清本地缓存，能通知后端的（见 `cas.d`）覆写它。
+  /// 作废会话：只清本地缓存；会话在 CAS 侧按 tti 自行过期。
   void expire(string sessionId) {
     evict(sessionId);
   }
