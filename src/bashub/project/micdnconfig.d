@@ -248,6 +248,19 @@ void validateMountName(string kind, string mountName) {
     validateSingleName(mountName, "mountName");
 }
 
+/** 同一份配置内同类的挂载名必须唯一：重复的 static/www 会生成同名的 `<bundle>` 或文档路径。
+ * static 挂在 `/static/<mountName>/`、www 挂在 `/<mountName>/`，两者各自一片路径空间。 */
+private void ensureUniqueMountNames(const BoundComponent[] components) {
+  bool[string] seen;
+  foreach (ref component; components) {
+    auto key = component.kind ~ "\0" ~ component.mountName;
+    if (key in seen)
+      throw new MicdnConfigException("bindings.mountName",
+          "挂载名重复: " ~ component.mountName ~ "（组件 " ~ component.name ~ "）");
+    seen[key] = true;
+  }
+}
+
 /// 读取 Project 的完整 Micdn 聚合。Project 不存在返回 false。
 bool loadMicdnProject(Store store, Registry reg, string projectId, out MicdnProjectView view) {
   Json projectDoc;
@@ -367,6 +380,7 @@ private BoundComponent[] boundComponents(Json bindings, Json[string] byId) {
     }
   }
   components.sort!((a, b) => a.mountName < b.mountName);
+  ensureUniqueMountNames(components);
   return components;
 }
 
@@ -841,6 +855,7 @@ private BoundComponent[] parseBindings(Json rawBindings, Json[] catalog) {
         mountName, spec);
   }
   desired.sort!((a, b) => a.mountName < b.mountName);
+  ensureUniqueMountNames(desired);
   return desired;
 }
 

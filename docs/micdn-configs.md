@@ -24,6 +24,8 @@ MicdnConfig                         # 节点级，按节点 IP 定义
 规则：
 
 - 配置按节点 IP 定义，一个节点只能属于一份配置；节点从当前 Project 的主机列表选择；
+- 同一份配置内同类挂载名必须唯一：static 挂 `/static/<mountName>/`、www 挂 `/<mountName>/`，
+  重名会生成同名 `<bundle>` 或文档路径；static 与 www 各占一片路径空间，可以同名；
 - 一个 endpoint 只能属于一份配置；
 - 仓库能力（maven/npm/native）与仓库上游、仓库鉴权、Blob 上限、清理都是项目级：
   整个 Project 一起开关，不存在逐节点或逐 endpoint 覆写；

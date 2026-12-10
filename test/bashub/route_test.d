@@ -1146,6 +1146,43 @@ unittest {
   assert(ex.body.canFind("节点 IP 已被配置"));
 }
 
+@("project micdn config rejects duplicated mount names of the same kind")
+unittest {
+  auto router = newRouter();
+  auto ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/components",
+      `{"kind":"static_bundle","name":"bas-copy","mountName":"bas",
+        "spec":{"sources":[{"kind":"jar","ref":"org.beangle.bashub:bas-web:0.0.8","inner":""}]}}`);
+  assert(ex.status == 201, ex.body);
+  auto staticCopy = parseJson(ex.body)["data"]["id"].get!string;
+
+  auto doc = parseJson(call(router, HTTPMethod.GET,
+      "http://localhost/api/bashub/micdn/projects/1002").body);
+  auto body = Json.emptyObject;
+  body["hosts"] = Json([Json("10.0.0.31")]);
+  body["endpointIds"] = Json([Json("9001"), Json("9002")]);
+  body["config"] = doc["configs"][0]["config"];
+
+  // 两个 static 组件挂到同一个名字上会生成同名的 <bundle>。
+  body["bindings"] = Json([Json(["componentId": Json("17001")]), Json(["componentId": Json(staticCopy)])]);
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
+  assert(ex.status == 400, ex.body);
+  assert(ex.body.canFind("挂载名重复"));
+
+  // static 挂 /static/<name>/、www 挂 /<name>/，同类才冲突。
+  ex = call(router, HTTPMethod.POST,
+      "http://localhost/api/bashub/micdn/components",
+      `{"kind":"www_doc","name":"bas-doc","mountName":"bas",
+        "spec":{"source":{"kind":"npm","ref":"@beangle/manual@1.0.0","inner":"dist"},"tryFile":"index.html"}}`);
+  assert(ex.status == 201, ex.body);
+  auto wwwCopy = parseJson(ex.body)["data"]["id"].get!string;
+  body["bindings"] = Json([Json(["componentId": Json("17001")]), Json(["componentId": Json(wwwCopy)])]);
+  ex = call(router, HTTPMethod.PATCH,
+      "http://localhost/api/bashub/micdn/projects/1002/configs/18001", body.toString);
+  assert(ex.status == 200, ex.body);
+}
+
 @("project micdn returns 404 for missing projects")
 unittest {
   auto router = newRouter();
